@@ -1,0 +1,6 @@
+{
+  "enabledPlugins": {
+    "imessage@claude-plugins-official": true,
+    "telegram@claude-plugins-official": true
+  }
+}

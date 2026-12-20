@@ -1,0 +1,49 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3",
+            "args": [
+              "__REPO__/hooks/guard_hook.py"
+            ],
+            "onFailure": "block",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3",
+            "args": [
+              "__REPO__/hooks/usage_hook.py"
+            ],
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "deny": [
+      "WebFetch",
+      "WebSearch"
+    ],
+    "defaultMode": "default"
+  },
+  "claudeMdExcludes": [
+    "__HOME__/.claude/CLAUDE.md"
+  ],
+  "enabledPlugins": {
+    "imessage@claude-plugins-official": true,
+    "telegram@claude-plugins-official": true
+  }
+}

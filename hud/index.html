@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis</title>
+<style>
+  :root {
+    --bg: #03070a; --line: rgba(79,227,208,.22); --ink: #d5efef; --dim: #6a8d92;
+    --cyan: #4fe3d0; --amber: #ffb454; --red: #ff5d6c; --green: #7ee787; --violet: #b69cff;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body { background: var(--bg); color: var(--ink); font: 12px/1.45 var(--mono); }
+  canvas#core { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .grain { position: fixed; inset: 0; pointer-events: none; }
+  .vig { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 47%, transparent 45%, rgba(3,7,10,.8) 100%); }
+  header { position: fixed; top: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 14px 18px; z-index: 3; opacity: 0; transition: opacity .6s; }
+  body.ui header, header:focus-within { opacity: 1; }
+  #link { color: var(--red); font-size: 10px; letter-spacing: .18em; }
+    .tag { border: 1px solid var(--line); color: var(--dim); padding: 2px 8px; font-size: 9px; letter-spacing: .18em; }
+  .clock { margin-left: auto; color: var(--dim); text-align: right; letter-spacing: .08em; }
+  .clock b { display: block; color: var(--ink); font-size: 18px; font-weight: 500; letter-spacing: .12em; }
+  section { position: relative; padding: 11px 13px; border: 1px solid var(--line); background: rgba(6,14,18,.62); min-height: 0; margin-bottom: 12px; }
+  section .log { max-height: 260px; overflow: auto; }
+  section::before, section::after { content: ""; position: absolute; width: 10px; height: 10px; border: 1px solid var(--cyan); }
+  section::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+  section::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+  section.grow { flex: 1; display: flex; flex-direction: column; }
+  section.grow .log { flex: 1; overflow: auto; min-height: 0; }
+  h2 { margin: 0 0 8px; font-size: 10px; letter-spacing: .24em; color: var(--cyan); font-weight: 600; }
+  .kv { display: grid; grid-template-columns: 118px 1fr; row-gap: 4px; }
+  .kv span:nth-child(odd) { color: var(--dim); }
+  .ok { color: var(--green); } .warn { color: var(--amber); } .bad { color: var(--red); } .dim { color: var(--dim); }
+  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; background: currentColor; box-shadow: 0 0 8px currentColor; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--dim); font-weight: 400; font-size: 9px; letter-spacing: .14em; padding: 0 6px 5px 0; }
+  td { padding: 4px 6px 4px 0; border-top: 1px solid rgba(79,227,208,.1); vertical-align: top; overflow-wrap: anywhere; }
+  .bar { height: 4px; background: rgba(79,227,208,.1); margin-top: 4px; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--cyan), var(--amber)); }
+  .empty { color: var(--dim); }
+  .voice { position: fixed; left: 50%; bottom: 5vh; transform: translateX(-50%); width: min(900px, 80vw); text-align: center; z-index: 2; pointer-events: none; }
+  .heard { color: var(--dim); min-height: 1.4em; font-size: 12px; }
+  .reply, .heard { transition: opacity 1.2s; }
+  .reply { margin-top: 6px; color: var(--ink); font: 400 19px/1.5 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; min-height: 1.5em; text-shadow: 0 0 22px rgba(3,7,10,.9), 0 0 18px rgba(79,227,208,.3); }
+  button, select, input, textarea { font: inherit; color: var(--ink); }
+  .gear { margin-left: 14px; background: rgba(6,14,18,.7); border: 1px solid var(--line); color: var(--cyan); padding: 6px 12px; letter-spacing: .2em; font-size: 10px; cursor: pointer; }
+  .gear:hover, .btn:hover { border-color: var(--cyan); box-shadow: 0 0 14px rgba(79,227,208,.35); }
+  .gear:focus-visible, .btn:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 1px solid var(--cyan); outline-offset: 2px; }
+  #drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(400px, 92vw); z-index: 5; padding: 22px; overflow: auto;
+    background: rgba(4,10,13,.94); border-left: 1px solid var(--line); backdrop-filter: blur(12px); transform: translateX(105%); transition: transform .28s ease; }
+  #drawer.open { transform: none; }
+  #drawer h2 { font-size: 12px; margin-bottom: 18px; }
+  .f { margin-bottom: 16px; }
+  .f label { display: block; color: var(--dim); font-size: 10px; letter-spacing: .14em; margin-bottom: 6px; }
+  .f select, .f input[type=text], .f textarea { width: 100%; background: #07131a; border: 1px solid var(--line); padding: 8px; }
+  .f textarea { min-height: 62px; resize: vertical; }
+  .f input[type=range] { width: 100%; accent-color: var(--cyan); }
+  .f small { display: block; color: var(--dim); margin-top: 5px; line-height: 1.5; }
+  .row { display: flex; gap: 10px; margin-top: 20px; }
+  .btn { flex: 1; background: #07131a; border: 1px solid var(--line); padding: 10px; letter-spacing: .16em; font-size: 10px; cursor: pointer; }
+  .btn.pri { color: var(--cyan); border-color: var(--cyan); }
+  #saved { color: var(--green); min-height: 1.4em; margin-top: 12px; }
+  #drawer { width: min(580px, 94vw); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+  .tab { background: #07131a; border: 1px solid var(--line); color: var(--dim); padding: 7px 10px; font-size: 10px; letter-spacing: .14em; cursor: pointer; }
+  .tab.on { color: var(--cyan); border-color: var(--cyan); }
+  .pane { display: none; } .pane.on { display: block; }
+  .f input[type=number], .f input[type=password] { width: 100%; background: #07131a; border: 1px solid var(--line); padding: 8px; }
+  .f.sw { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .f.sw label { margin: 0; }
+  .tog { flex: 0 0 96px; } .tog.on { color: var(--green); border-color: var(--green); }
+  .btn.on { color: var(--green); border-color: var(--green); } .btn:disabled { opacity: .55; cursor: default; }
+  .inline { display: flex; gap: 8px; } .inline .btn { flex: 0 0 90px; }
+  .chip { display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--line); padding: 5px 8px; margin-bottom: 5px; }
+  .x { background: none; border: 0; color: var(--red); font-size: 16px; cursor: pointer; }
+  #pr_cmds { min-height: 130px; margin-top: 8px; }
+  a { color: var(--cyan); }
+  #enroll { position: fixed; inset: 0; z-index: 9; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: rgba(3,7,10,.93); }
+  #enroll.on { display: flex; }
+  .ring { position: relative; width: min(52vh, 420px); aspect-ratio: 1; }
+  .ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 3; }
+  .ring .bg { stroke: rgba(79,227,208,.16); } .ring .fg { stroke: var(--cyan); stroke-linecap: round; transition: stroke-dashoffset .25s, stroke .3s; filter: drop-shadow(0 0 6px currentColor); }
+  .ring img { position: absolute; inset: 5%; width: 90%; height: 90%; border-radius: 50%; object-fit: cover; background: #07131a; }
+  #en_step { font: 500 24px/1.3 -apple-system, "SF Pro Text", sans-serif; color: var(--ink); text-align: center; min-height: 1.4em; }
+  #en_hint { color: var(--amber); min-height: 1.4em; letter-spacing: .08em; }
+  #en_dots { display: flex; gap: 8px; } #en_dots i { width: 26px; height: 3px; background: rgba(79,227,208,.18); } #en_dots i.on { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+  ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-thumb { background: var(--line); }
+</style>
+</head>
+<body>
+<canvas id="core"></canvas>
+<div class="grain" id="grain"></div>
+<div class="vig"></div>
+<header>
+  <span id="link"></span>
+  <button class="gear" id="b_durum" aria-controls="drawer">DURUM</button>
+  <button class="gear" id="gear" aria-controls="drawer">AYARLAR</button>
+</header>
+<div id="drawer" aria-label="Ayarlar">
+  <div class="tabs" role="tablist">
+    <button class="tab on" data-t="ses">SES</button><button class="tab" data-t="model">MODELLER</button>
+    <button class="tab" data-t="limit">KOTA VE LİMİT</button><button class="tab" data-t="erisim">ERİŞİM</button>
+    <button class="tab" data-t="hesap">HESAPLAR</button><button class="tab" data-t="cc">CLAUDE CODE</button><button class="tab" data-t="kamera">KAMERA</button><button class="tab" data-t="kanal">KANAL</button>
+    <button class="tab" data-t="durum">DURUM</button>
+  </div>
+
+  <div class="pane on" id="p_ses">
+    <div class="f sw"><label>SESLİ KONUŞMA</label><button class="btn tog" id="t_voice"></button></div>
+    <div class="f"><label for="s_provider">SES MOTORU</label><select id="s_provider"></select>
+      <small>Cevabın ilk sesi: ElevenLabs yaklaşık 0,3 sn, Gemini yaklaşık 2,3 sn (bu Mac'te ölçüldü).</small></div>
+    <div class="f" id="f_gv"><label for="s_gemini_voice">SES (GEMINI)</label><select id="s_gemini_voice"></select></div>
+    <div class="f" id="f_gm"><label for="s_gemini_model">SES KALİTESİ</label><select id="s_gemini_model"></select></div>
+    <div class="f" id="f_ev"><label for="s_elevenlabs_voice_id">SES (ELEVENLABS)</label><select id="s_elevenlabs_voice_id"></select></div>
+    <div class="f" id="f_cv"><label for="s_chirp_voice">SES (CHIRP 3 HD)</label><select id="s_chirp_voice"></select>
+      <small>Gemini ile aynı ses adları. Üslup tarifi yok. Google Cloud'da "Cloud Text-to-Speech API" açık olmalı.</small></div>
+    <div class="f" id="f_cb"><label for="s_chatterbox_exaggeration">CHATTERBOX DUYGU: <span id="v_chatterbox_exaggeration"></span></label>
+      <input type="range" id="s_chatterbox_exaggeration" min="0" max="2" step="0.05">
+      <label for="s_chatterbox_cfg" style="margin-top:8px">CHATTERBOX TEMPO VE KARARLILIK: <span id="v_chatterbox_cfg"></span></label>
+      <input type="range" id="s_chatterbox_cfg" min="0" max="1" step="0.05">
+      <small>Bu Mac'te çalışır, internet ve ücret gerektirmez. İlk cümlede model yüklenir.</small></div>
+    <div class="f" id="f_fr"><label for="s_freya_seed">FREYA KONUŞMACI NUMARASI: <span id="v_freya_seed"></span></label>
+      <input type="range" id="s_freya_seed" min="0" max="99" step="1">
+      <small>Her numara başka bir ses verir, 9 modelin varsayılanıdır. Bu Mac'te çalışır, ton ayarı yoktur.</small></div>
+    <div class="f" id="f_style"><label for="s_style">KONUŞMA ÜSLUBU (İNGİLİZCE TARİF)</label><textarea id="s_style"></textarea>
+      <small>Örnek: calm, deep, charismatic butler with dry wit.</small></div>
+    <div class="f"><label for="s_followup_seconds">SOHBET PENCERESİ: <span id="v_followup_seconds"></span> sn</label>
+      <input type="range" id="s_followup_seconds" min="0" max="40" step="1">
+      <small>Cevaptan sonra bu süre boyunca isim demeden devam edersin.</small></div>
+    <div class="f"><label for="s_end_silence">SUSTUĞUNDA BEKLEME: <span id="v_end_silence"></span> sn</label>
+      <input type="range" id="s_end_silence" min="0.4" max="2" step="0.1">
+      <small>Kısa: hızlı cevap. Uzun: cümle ortasında düşünürsen sözünü kesmez.</small></div>
+    <div class="f sw"><label>CÜMLEN BİTİNCE BEKLEMEDEN CEVAPLA</label><button class="btn tog" id="t_early_end"></button></div>
+    <small class="dim">Açıkken söz bitmiş görünüyorsa yaklaşık 1 sn içinde cevaba geçer. Yarım kalan sözde yukarıdaki süre kadar bekler.</small>
+    <div class="f"><label for="s_mic_gain">MİKROFON KAZANCI: <span id="v_mic_gain"></span>x</label>
+      <input type="range" id="s_mic_gain" min="1" max="12" step="0.5">
+      <small>Seni duymuyorsa artır, ortam sesinde kendiliğinden uyanıyorsa azalt.</small></div>
+    <div class="f"><label for="s_memory_minutes">SOHBET HAFIZASI: <span id="v_memory_minutes"></span> dk</label>
+      <input type="range" id="s_memory_minutes" min="1" max="60" step="1">
+      <small>Bu kadar süre konuşmazsan önceki sohbeti unutur ve temiz başlar.</small></div>
+    <div class="f"><label for="s_names">EK İSİMLER (VİRGÜLLE)</label><input type="text" id="s_names">
+      <small>Jarvis, Carvis, Cervis, Ceviz zaten tanınır. Tanımadığı söylenişi buraya ekle.</small></div>
+    <div class="f sw"><label>SÖZ KESME: KONUŞURKEN ARAYA GİREBİLEYİM (DENEYSEL)</label><button class="btn tog" id="t_duplex"></button></div>
+    <small class="dim">Açıkken mikrofon ve hoparlör macOS'un yankı gidericisinden geçer. Jarvis konuşurken sen konuşmaya başlarsan susar ve seni dinler. Seni duymazsa kapat: eski ses yoluna döner.</small>
+    <div class="f sw"><label>SES EFEKTLERİ</label><button class="btn tog" id="t_sfx"></button></div>
+    <div class="f"><label for="s_sfx_set">EFEKT TAKIMI</label><select id="s_sfx_set"><option value="derin">Derin (alçak vuruş ve nefes, nota yok)</option><option value="klasik">Klasik (iki notalı)</option></select></div>
+    <div class="f"><label for="s_sfx_volume">EFEKT SESİ: <span id="v_sfx_volume"></span></label>
+      <input type="range" id="s_sfx_volume" min="0.05" max="1" step="0.05">
+      <small>Dinle: <button class="btn" data-sfx="heard">DUYDUM</button> <button class="btn" data-sfx="work">ÇALIŞIYOR</button> <button class="btn" data-sfx="notice">DUYURU</button> <button class="btn" data-sfx="sleep">PENCERE KAPANDI</button> <button class="btn" data-sfx="error">HATA</button></small></div>
+    <div class="f sw"><label>EKRANDA KENDİ SÖZÜMÜ DE GÖSTER</label><button class="btn tog" id="t_heard"></button></div>
+    <small class="dim">Kapalıyken ekranda yalnız Jarvis'in cevabı yazar. Ses tanımanın ham metni hatalı olabilir, Jarvis niyeti ayrıca çıkarır.</small>
+    <div class="row"><button class="btn" id="b_test">SESİ DENE</button><button class="btn pri" data-save="voice">KAYDET</button></div>
+  </div>
+
+  <div class="pane" id="p_model">
+    <div class="f"><label for="s_model">SESLİ SOHBET MODELİ</label><select id="s_model"></select>
+      <small>Haiku en hızlısı. Sonnet ve Opus daha iyi anlar ama cevap gecikir.</small></div>
+    <div class="f"><label for="s_dispatcher_model">iMESSAGE DISPATCHER MODELİ</label><select id="s_dispatcher_model"></select>
+      <small>Değişince dispatcher yeniden başlatılır.</small></div>
+    <div class="f"><label>PROJE ALT OTURUMLARI</label>
+      <small>Model her görevde sorulur: haiku (küçük iş), sonnet (sıradan iş), opus (karmaşık), fable (en zor, en pahalı).</small></div>
+    <div class="row"><button class="btn pri" data-save="model">KAYDET</button></div>
+  </div>
+
+  <div class="pane" id="p_limit">
+    <div id="q_box" class="f"></div>
+    <div class="f"><label for="s_daily_worker_sessions">GÜNLÜK ALT OTURUM LİMİTİ</label><input type="number" id="s_daily_worker_sessions" min="0" max="50"></div>
+    <div class="f"><label for="s_max_parallel_workers">AYNI ANDA ALT OTURUM</label><input type="number" id="s_max_parallel_workers" min="1" max="6"></div>
+    <div class="f"><label for="s_worker_max_minutes">ALT OTURUM SÜRE SINIRI (DK)</label><input type="number" id="s_worker_max_minutes" min="5" max="240"></div>
+    <div class="f"><label for="s_scheduled_llm_jobs_per_day">GÜNLÜK ZAMANLANMIŞ İŞ</label><input type="number" id="s_scheduled_llm_jobs_per_day" min="0" max="10"></div>
+    <div class="f"><label for="s_approval_ttl_seconds">ONAY KODU GEÇERLİLİĞİ (SN)</label><input type="number" id="s_approval_ttl_seconds" min="60" max="1800"></div>
+    <div class="f sw"><label>HAFTA İÇİ SABAH ÖZETİ (<span id="brief_time"></span>)</label><button class="btn tog" id="t_brief"></button></div>
+    <div class="f sw"><label>DIŞARIDAYIM MODU</label><button class="btn tog" id="a_enabled"></button></div>
+    <small class="dim">Açıkken belirlediğin aralıkla mailleri ve Claude Code oturumlarını kontrol eder, özeti telefonuna yazar. Sesle de açılır: "Jarvis, dışarı çıkıyorum".</small>
+    <div class="f" style="margin-top:12px"><label for="a_interval_minutes">KONTROL ARALIĞI (DK)</label><input type="number" id="a_interval_minutes" min="15" max="240"></div>
+    <div class="f"><label for="a_max_per_day">GÜNLÜK KONTROL SINIRI</label><input type="number" id="a_max_per_day" min="1" max="48"></div>
+    <div class="row"><button class="btn pri" data-save="limit">KAYDET</button></div>
+  </div>
+
+  <div class="pane" id="p_erisim">
+    <div class="f"><label>ONAYSIZ MAİL GÖNDERİLEBİLEN ADRESLER</label><div id="al_list"></div>
+      <div class="inline"><input type="text" id="al_new" placeholder="kisi@ornek.com"><button class="btn" id="al_add">EKLE</button></div>
+      <small>Bu listede olmayan her alıcı için telefonuna onay kodu gelir.</small></div>
+    <div class="f"><label for="pr_sel">KORUMALI ALT OTURUM İZİNLERİ</label><select id="pr_sel"></select>
+      <textarea id="pr_cmds" placeholder="Her satıra bir komut kalıbı. Örnek: npm run build*"></textarea>
+      <small>Yalnız Jarvis'in dar korumalı alt oturumu içindir. Kendi modelin ve izin modunla gerçek Claude Code oturumu için CLAUDE CODE sekmesine bak: orada komut listesi yazmazsın.</small>
+      <div class="row"><button class="btn pri" id="pr_save">PROJEYİ KAYDET</button></div></div>
+    <div class="f"><label>DEĞİŞMEYEN KURALLAR</label>
+      <small>Onay yalnız iMessage'dan gelir. Mail içeriğini yalnız okuyucu ajan okur. Jarvis'in kendi tarayıcısı okur, yalnız posta kutusunda ileti açmak için tıklar, yazamaz. Ödeme yok. Bunlar arayüzden kapatılamaz.</small></div>
+  </div>
+
+  <div class="pane" id="p_hesap">
+    <div id="acc_box" class="f"></div>
+    <div class="row"><button class="btn" id="acc_refresh">BAĞLANTILARI YENİDEN ÖLÇ</button><button class="btn pri" id="b_login">CLAUDE'A GİRİŞ YAP</button></div>
+    <small class="dim">Giriş düğmesi Terminal'de giriş akışını açar. Tarayıcıda onaylayınca Jarvis kendiliğinden yeniden bağlanır.</small>
+    <div class="f" style="margin-top:20px"><label for="k_GEMINI_API_KEY">GEMINI ANAHTARI <span id="ks_GEMINI_API_KEY"></span></label>
+      <div class="inline"><input type="password" id="k_GEMINI_API_KEY" placeholder="yeni anahtar yapıştır" autocomplete="off"><button class="btn" data-key="GEMINI_API_KEY">KAYDET</button></div>
+      <small><a href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a></small></div>
+    <div class="f"><label for="k_ELEVENLABS_API_KEY">ELEVENLABS ANAHTARI <span id="ks_ELEVENLABS_API_KEY"></span></label>
+      <div class="inline"><input type="password" id="k_ELEVENLABS_API_KEY" placeholder="yeni anahtar yapıştır" autocomplete="off"><button class="btn" data-key="ELEVENLABS_API_KEY">KAYDET</button></div>
+      <small><a href="https://elevenlabs.io/app/settings/api-keys">elevenlabs.io/app/settings/api-keys</a></small></div>
+    <div class="f"><label for="k_GOOGLE_TTS_API_KEY">GOOGLE CLOUD SES ANAHTARI (CHIRP 3 HD) <span id="ks_GOOGLE_TTS_API_KEY"></span></label>
+      <div class="inline"><input type="password" id="k_GOOGLE_TTS_API_KEY" placeholder="yeni anahtar yapıştır" autocomplete="off"><button class="btn" data-key="GOOGLE_TTS_API_KEY">KAYDET</button></div>
+      <small>Yalnız Chirp 3 HD motoru için. <a href="https://console.cloud.google.com/apis/library/texttospeech.googleapis.com">Cloud Text-to-Speech API'yi aç</a>, sonra <a href="https://console.cloud.google.com/apis/credentials">Kimlik bilgileri</a> sayfasından API anahtarı oluştur. Boş bırakılırsa Gemini anahtarı denenir.</small></div>
+    <div class="f" style="margin-top:20px"><label for="ml_sel">İŞ VE OKUL HESABINDAN MAIL GÖNDERME <span id="ml_state"></span></label>
+      <select id="ml_sel"></select>
+      <small>Jarvis her gönderimden önce tam metni ve onay kodunu telefonuna yollar.</small></div>
+    <div class="f" id="ml_f_name"><label for="ml_name">HESAP ADI</label><input type="text" id="ml_name" maxlength="40"></div>
+    <div class="f"><label for="ml_from">MAIL ADRESİN</label><input type="text" id="ml_from" autocomplete="off" spellcheck="false"></div>
+    <div class="f"><label for="ml_via">GÖNDERME YOLU</label><select id="ml_via"><option value="smtp">Mail sunucusu (adres ve parola)</option><option value="outlook">Bu Mac'teki Outlook uygulaması</option></select></div>
+    <div id="ml_smtp">
+      <div class="f"><label for="ml_host">SUNUCU</label><div class="inline"><input type="text" id="ml_host" autocomplete="off" spellcheck="false"><select id="ml_port" style="max-width:90px"><option>587</option><option>465</option></select></div></div>
+      <div class="f"><label for="ml_user">GİRİŞ ADI</label><input type="text" id="ml_user" autocomplete="off" spellcheck="false" placeholder="boşsa mail adresin kullanılır">
+        <small id="ml_hint"></small></div>
+      <div class="f"><label for="ml_pw">PAROLA <span id="ml_pwstate"></span></label><input type="password" id="ml_pw" autocomplete="new-password">
+        <small>macOS Anahtar Zinciri'ne yazılır, bir daha ekranda gösterilmez. Sunucu ya da adres değişirse yeniden istenir.</small></div>
+    </div>
+    <div class="f" id="ml_ol"><small>Hesap Outlook uygulamasında kurulu olmalı. İlk denemede macOS izin sorar: izin ver.</small></div>
+    <div class="row"><button class="btn pri" id="ml_save">HESABI KAYDET</button><button class="btn" id="ml_test">BAĞLANTIYI DENE</button><button class="btn" id="ml_del">HESABI SİL</button></div>
+    <div id="ml_msg" role="status" style="min-height:1.6em;margin-top:8px"></div>
+    <div class="f" style="margin-top:20px"><label for="wm_rows">OKUNAN WEB POSTA KUTULARI (OUTLOOK WEB GİBİ)</label>
+      <textarea id="wm_rows" placeholder="Ad | https://adres"></textarea>
+      <small>Her satır: ad, dikey çizgi, adres. Jarvis kutuları Chrome'daki açık oturumunla okur, yazamaz.</small>
+      <div class="row"><button class="btn" id="wm_save">KUTULARI KAYDET</button></div></div>
+    <div class="f"><label>GMAIL VE TAKVİM GİRİŞİ</label>
+      <small>Bağlantı claude.ai hesabından gelir: <a href="https://claude.ai/settings/connectors">claude.ai/settings/connectors</a>. Claude girişi düşerse Terminal'de <b>claude</b> açıp <b>/login</b> yaz.</small></div>
+    <div class="row"><button class="btn" id="b_restart">DISPATCHER'I YENİDEN BAŞLAT</button></div>
+  </div>
+
+  <div class="pane" id="p_cc">
+    <div class="f"><label for="c_default_model">VARSAYILAN MODEL</label><select id="c_default_model"></select>
+      <small>Sesle ya da mesajla başka model söylersen o kullanılır.</small></div>
+    <div class="f"><label for="c_default_mode">VARSAYILAN İZİN MODU</label><select id="c_default_mode"></select>
+      <small>Claude Code'daki modların aynısı. Tam yetki modu için bir kez Terminal'de <b>claude --dangerously-skip-permissions</b> çalıştırıp uyarıyı kabul etmen gerekir.</small></div>
+    <div class="f"><label for="c_approval">BAŞLATMA ONAYI (MESAJLA GELEN KOD)</label><select id="c_approval">
+      <option value="smart">Akıllı: istek benden geldiyse sorma (telefondan yazdıysam ya da yüzümü tanıdıysa)</option><option value="always">Her oturumda sor</option><option value="risky">Yalnız sormadan iş yapan modlarda ve mevcut oturuma mesajda sor</option></select>
+      <small>Kod telefonuna gelir: yer, model, mod ve görev metni yazar. Oturum başladıktan sonra seçtiğin mod geçerlidir.</small></div>
+    <div class="f"><label for="c_daily_limit">GÜNLÜK OTURUM SINIRI</label><input type="number" id="c_daily_limit" min="1" max="200"></div>
+    <div class="f sw"><label>OTURUMLAR CHROME'U KULLANSIN</label><button class="btn tog" id="c_chrome"></button></div>
+    <div class="f sw"><label>OTURUM DURUNCA TELEFONA BİLDİR</label><button class="btn tog" id="c_notify"></button></div>
+    <div class="f sw"><label>KENDİ AÇTIĞIM OTURUMLARI DA BİLDİR</label><button class="btn tog" id="c_watch_all"></button></div>
+    <div class="row"><button class="btn pri" data-save="cc">KAYDET</button></div>
+    <div class="f" style="margin-top:20px"><label>SON CLAUDE CODE OTURUMLARI</label><div id="cc_list"></div></div>
+  </div>
+
+  <div class="pane" id="p_kanal">
+    <div class="f"><label>ETKİN MESAJ KANALI <span id="k_active"></span></label>
+      <small>Jarvis aynı anda tek kanalı dinler. Bildirimler, onay kodları ve cevaplar etkin kanala gider. Geçiş yaklaşık 30 saniye sürer, bekleyen onay kodları iptal olur.</small>
+      <div class="row"><button class="btn" id="k_use_imessage">iMESSAGE'A GEÇ</button><button class="btn" id="k_use_telegram">TELEGRAM'A GEÇ</button></div>
+      <div id="k_miss" class="warn" style="margin-top:8px"></div></div>
+    <div class="f" style="margin-top:22px"><label>TELEGRAM KURULUMU</label>
+      <small>Dört adım. Her adımın yanında durumu yazar. Hepsi tamam olunca yukarıdaki TELEGRAM'A GEÇ düğmesi çalışır.</small></div>
+    <div class="f"><label>1. EKLENTİ <span id="k_s_plugin"></span></label>
+      <div class="row"><button class="btn" id="k_install">EKLENTİYİ KUR</button></div></div>
+    <div class="f"><label for="k_token">2. BOT TOKEN'I <span id="k_s_token"></span></label>
+      <input type="password" id="k_token" autocomplete="off" spellcheck="false" placeholder="123456789:AAH...">
+      <small>Telegram'da @BotFather ile konuş, /newbot yaz, bota bir ad ve sonu "bot" ile biten bir kullanıcı adı ver. Verdiği token satırını buraya yapıştır. Token yalnız bu Mac'te durur, ekranda bir daha gösterilmez.</small>
+      <div class="row"><button class="btn pri" id="k_token_save">TOKEN'I KAYDET</button></div></div>
+    <div class="f"><label>3. TELEGRAM HESABIM <span id="k_s_owner"></span></label>
+      <small>Telegram'da kendi botunu aç, BAŞLAT'a bas ve "merhaba" yaz. Sonra aşağıdaki düğmeye bas. Jarvis yalnız burada tanıttığın hesabı dinler, başka herkesin mesajı düşer.</small>
+      <div class="row"><button class="btn" id="k_find">HESABIMI BUL</button><button class="btn pri" id="k_owner" style="display:none">BU BENİM, TANIT</button></div>
+      <div id="k_found" class="reply" style="text-align:left;font-size:15px;min-height:1.4em"></div></div>
+    <div class="f"><label>4. DENEME</label>
+      <div class="row"><button class="btn" id="k_test_telegram">TELEGRAM'A DENEME MESAJI</button><button class="btn" id="k_test_imessage">iMESSAGE'A DENEME MESAJI</button></div></div>
+  </div>
+
+  <div class="pane" id="p_kamera">
+    <div class="f sw"><label>KAMERA İLE VARLIK ALGILAMA</label><button class="btn tog" id="e_enabled"></button></div>
+    <div class="f sw"><label>GELİNCE SESLİ KARŞILA</label><button class="btn tog" id="e_greet"></button></div>
+    <div class="f sw"><label>TANIMADIĞI KİŞİYE ÖZEL İŞLERİ KAPAT</label><button class="btn tog" id="e_lock_strangers"></button></div>
+    <div class="f sw"><label>CANLI İŞLEM: BENİ GÖRÜRKEN CHROME'DA TIKLA VE YAZ</label><button class="btn tog" id="e_live_control"></button></div>
+    <small class="dim">Açıkken, sen Mac'in başındayken ve kamera seni tanıdıysa Jarvis sesli isteğinle Chrome'da tıklar ve yazar, kod sormaz. Ödeme, banka ve posta gönderimi kapalı kalır.</small>
+    <div class="f"><label for="e_idle_minutes">KAÇ DAKİKA HAREKETSİZLİKTEN SONRA NÖBETE GEÇSİN</label><input type="number" id="e_idle_minutes" min="1" max="240"></div>
+    <div class="f"><label for="e_watch">NÖBET ŞEKLİ</label><select id="e_watch">
+      <option value="motion">Kamera hareketi izler (nöbette kamera ışığı yanar)</option>
+      <option value="input">Yalnız klavye ya da fareye dokununca bakar (ışık birkaç saniye yanar)</option></select></div>
+    <div class="row"><button class="btn pri" data-save="kamera">KAYDET</button></div>
+    <div class="f" style="margin-top:22px"><label>YÜZÜM <span id="e_status"></span></label>
+      <div id="e_step" class="reply" style="text-align:left;font-size:16px;min-height:2.6em"></div>
+      <small>Tanıtma yaklaşık yarım dakika sürer. Ekranda kendini görürsün, halka doldukça yönergeye göre başını çevir. Yalnız Mac'in kendi kamerası kullanılır. Görüntü kaydedilmez: yalnız yüzünün sayısal özeti bu Mac'te durur. Yüz tanıma bir nezaket kapısıdır, fotoğrafla kandırılabilir: riskli işler yine telefonuna gelen kodla açılır.</small>
+      <div class="row"><button class="btn pri" id="e_enroll">YÜZÜMÜ TANIT</button><button class="btn" id="e_forget">KAYDI SİL</button></div></div>
+  </div>
+
+  <div class="pane" id="p_durum">
+    <section><h2>SİSTEM</h2><div class="kv" id="sys"></div></section>
+    <section><h2>KOTA (BUGÜN)</h2><div id="quota"></div></section>
+    <section><h2>BEKLEYEN ONAYLAR</h2><div id="pending"></div></section>
+    <section><h2>HATIRLATMALAR VE ZAMANLANMIŞ İŞLER</h2><div class="log" id="reminders"></div></section>
+    <section><h2>JARVIS'İN HAFIZASI</h2><div class="log" id="notes"></div>
+      <div class="inline" style="margin-top:8px"><input type="text" id="note_new" placeholder="Hatırlamasını istediğin kısa not" style="flex:1;background:#07131a;border:1px solid var(--line);padding:8px"><button class="btn" id="note_add">EKLE</button></div></section>
+    <section><h2>KORUMALI ALT OTURUMLAR</h2><div class="log" id="sessions"></div></section>
+    <section><h2>SON OLAYLAR</h2><div class="log" id="events"></div></section>
+    <section><h2>DENETİM KAYDI</h2><div class="log" id="audit"></div></section>
+  </div>
+
+  <div class="row"><button class="btn" id="b_close">KAPAT</button></div>
+  <div id="saved" role="status"></div>
+</div>
+<div id="enroll" role="dialog" aria-label="Yüz tanıtma">
+  <div class="ring"><img id="en_img" alt=""><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="48.5"/><circle class="fg" id="en_bar" cx="50" cy="50" r="48.5" stroke-dasharray="304.7" stroke-dashoffset="304.7"/></svg></div>
+  <div id="en_step">Kamera açılıyor</div>
+  <div id="en_dots"></div>
+  <div id="en_hint"></div>
+  <button class="btn" id="en_close" style="flex:0 0 auto;padding:10px 26px">KAPAT</button>
+</div>
+<div class="voice">
+  <div class="heard" id="heard"></div>
+  <div class="reply" id="reply"></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const flag = (ok, yes, no) => `<span class="${ok ? "ok" : "bad"}"><span class="dot"></span>${ok ? yes : no}</span>`;
+const stColor = s => ({running: "warn", done: "ok", draft: "dim", failed: "bad", timeout: "bad", stopped: "dim"}[s] || "dim");
+const stText = s => ({running: "çalışıyor", done: "bitti", draft: "taslak", failed: "hata", timeout: "süre doldu", stopped: "durduruldu"}[s] || s);
+function table(heads, rows, empty) {
+  if (!rows.length) return `<div class="empty">${empty}</div>`;
+  return `<table><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+function render(s) {
+  const acc = s.access || {};
+  $("sys").innerHTML = [
+    ["Dispatcher", flag(s.dispatcher.running, "çalışıyor", "kapalı")],
+    ["Claude girişi", s.claude == null ? '<span class="dim">ölçülmedi</span>' : flag(s.claude, "açık", "KOPMUŞ: Ayarlar, Hesaplar")],
+    ["Model", esc(s.dispatcher.model)],
+    ["Disk erişimi", acc.disk ? flag(acc.disk.repo, "var", esc(acc.disk.why || "yok")) : '<span class="dim">ölçülmedi</span>'],
+    ["Messages verisi", acc.chatdb ? flag(acc.chatdb.ok, "okunuyor", "okunamıyor") : '<span class="dim">ölçülmedi</span>'],
+    ["Self-chat", flag(s.self_chat, "tanımlı", "tanımsız")],
+    ["Allowlist", esc(s.allowlist_count) + " adres"],
+  ].map(r => `<span>${r[0]}</span><span>${r[1]}</span>`).join("");
+  const q = s.quota, w = q.worker_sessions, kinds = Object.entries(q.kinds);
+  const cl = q.claude, tk = cl.tokens, g = q.tts.gemini, el = q.tts.elevenlabs, bal = q.eleven_balance;
+  const kt = n => n >= 1e6 ? (n / 1e6).toFixed(1) + " milyon" : n >= 1e4 ? Math.floor(n / 1e3) + " bin" : n.toLocaleString("tr-TR");
+  $("quota").innerHTML = `<div class="kv">
+    <span>CLAUDE</span><span class="ok">aylık plan</span>
+    <span>Çağrı</span><span>${cl.calls}</span>
+    <span>Token</span><span>çıktı ${kt(tk.output)}, yazma ${kt(tk.cache_create)}, okuma ${kt(tk.cache_read)}</span>
+    <span>Liste karşılığı</span><span class="dim">${cl.list_usd.toFixed(2)} USD</span>
+    <span>GEMINI SES</span><span class="warn">API anahtarı</span>
+    <span>Bugün</span><span>${g ? `${g.calls} seslendirme, ${kt(g.chars)} karakter, ${Math.round(g.seconds)} sn` : "kayıt yok"}</span>
+    <span>Tahmini tutar</span><span>${g ? (g.est_usd == null ? '<span class="dim">fiyat kaydı yok</span>' : g.est_usd.toFixed(3) + " USD") : "0"}</span>
+    <span>ELEVENLABS</span><span class="warn">kredi</span>
+    <span>Bugün</span><span>${el ? `${el.calls} seslendirme, ${kt(el.chars)} karakter` : "kayıt yok"}</span>
+    <span>Kalan kredi</span><span>${bal ? `${kt(Math.max(0, bal.limit - bal.used))} / ${kt(bal.limit)} karakter (${esc(bal.tier)})` : '<span class="dim">okunamadı</span>'}</span>
+    <span>CHIRP</span><span class="ok">aylık ücretsiz kota</span>
+    <span>Bugün</span><span>${q.tts.chirp ? `${q.tts.chirp.calls} seslendirme, ${kt(q.tts.chirp.chars)} karakter` : "kayıt yok"}</span>
+    <span>Bu ay kalan</span><span>${kt(q.chirp.left)} / ${kt(q.chirp.free)} karakter</span>
+    ${Object.entries(q.tts).filter(([k]) => !["gemini", "elevenlabs", "chirp"].includes(k)).map(([k, v]) => `<span>${esc(k.toUpperCase())}</span><span>${v.calls} seslendirme, ${kt(v.chars)} karakter <span class="ok">(ücretsiz)</span></span>`).join("")}
+    <span>Alt oturum</span><span>${w.used} / ${w.limit}<div class="bar"><i style="width:${Math.min(100, 100 * w.used / Math.max(1, w.limit))}%"></i></div></span>
+    <span>Zamanlanmış iş</span><span>${q.scheduled.used} / ${q.scheduled.limit}</span></div>`;
+  $("pending").innerHTML = table(["İSTEK", "İŞ", "KALAN"], s.pending.map(p => [esc(p.id), esc(p.summary), `<span class="warn">${Math.max(0, p.seconds_left)} sn</span>`]), "Bekleyen onay yok.");
+  $("sessions").innerHTML = table(["KİMLİK", "PROJE", "DURUM"], s.sessions.map(x => [esc(x.id), esc(x.project) + '<br><span class="dim">' + esc(x.model) + "</span>", `<span class="${stColor(x.status)}"><span class="dot"></span>${stText(x.status)}</span>`]), "Henüz alt oturum yok.");
+  $("events").innerHTML = table(["ZAMAN", "OLAY"], s.events.map(e => [esc(e.ts.slice(11)), esc(e.text)]), "Olay yok.");
+  $("audit").innerHTML = table(["ZAMAN", "ARAÇ", "KARAR"], s.audit.map(a => [esc(a.ts.slice(11)), esc(a.tool.replace(/^mcp__(claude_ai_|plugin_)?/, "")) + '<br><span class="dim">' + esc(a.summary.slice(0, 60)) + "</span>", `<span class="${a.decision.startsWith("allow") ? "ok" : "bad"}">${a.decision.startsWith("allow") ? "izin" : "ret"}</span>`]), "Kayıt yok.");
+  $("reminders").innerHTML = (s.reminders || []).length ? s.reminders.map(r => `<div class="chip"><span>${esc(r.text)}</span><button class="x" data-rrm="${esc(r.id)}" aria-label="sil">×</button></div>`).join("") : '<div class="empty">Zamanlanmış iş yok. Jarvis\'e "yarın 10\'da hatırlat" de.</div>';
+  $("notes").innerHTML = (s.notes || []).length ? s.notes.map((t, i) => `<div class="chip"><span>${esc(t)}</span><button class="x" data-nrm="${i + 1}" aria-label="sil">×</button></div>`).join("") : '<div class="empty">Henüz not yok. Jarvis\'e "bunu unutma: ..." de.</div>';
+  document.querySelectorAll("[data-rrm]").forEach(b => b.onclick = async () => { await post("/api/remind", {action: "rm", id: b.dataset.rrm}); tick(); });
+  document.querySelectorAll("[data-nrm]").forEach(b => b.onclick = async () => { await post("/api/note", {action: "rm", n: parseInt(b.dataset.nrm, 10)}); tick(); });
+  const ccSt = {busy: ["warn", "çalışıyor"], idle: ["ok", "bekliyor"], kapali: ["dim", "kapalı"]};
+  $("cc_list").innerHTML = table(["KİMLİK", "PROJE VE BAŞLIK", "DURUM"], (s.cc || []).map(x => [esc(x.id), esc(x.project) + '<br><span class="dim">' + esc(x.title || "") + "</span>", `<span class="${(ccSt[x.status] || ccSt.kapali)[0]}"><span class="dot"></span>${(ccSt[x.status] || [0, x.status])[1]}</span><br><span class="dim">${esc(x.ago)}</span>`]), "Oturum yok.");
+}
+let activity = 0, burst = 0;
+async function tick() {
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    render(await r.json());
+  } catch (e) {}
+}
+setInterval(() => { if ($("drawer").classList.contains("open")) tick(); }, 5000);
+let uiT = 0, capT = 0, lastReply = "";
+addEventListener("mousemove", () => { document.body.classList.add("ui"); clearTimeout(uiT); uiT = setTimeout(() => document.body.classList.remove("ui"), 2500); });
+
+/* ---------- ses durumu ---------- */
+const V = {state: "off", level: 0, target: 0};
+let UIV = 0;   // sayfanin yuklendigi arayuz surumu: sunucudaki dosya degisirse pencere kendini yeniler
+const COLOR = {off: [70,110,120], idle: [79,227,208], listening: [130,225,255], thinking: [182,156,255], speaking: [255,190,92]};
+async function vtick() {
+  try {
+    const v = await (await fetch("/api/voice", {cache: "no-store"})).json();
+    if (v.ui) { if (!UIV) UIV = v.ui; else if (v.ui !== UIV && !document.querySelector("#drawer.open")) return location.reload(); }
+    V.state = v.state;
+    V.target = v.level || 0;
+    $("heard").textContent = v.show_heard && v.heard ? "“" + v.heard + "”" : "";
+    $("reply").textContent = v.reply || "";
+    if (v.state === "speaking" || v.state === "thinking" || v.reply !== lastReply) capT = performance.now();
+    lastReply = v.reply;
+    $("reply").style.opacity = $("heard").style.opacity = performance.now() - capT > 4500 ? 0 : 1;
+    if ($("link").textContent) $("link").textContent = "";
+  } catch (e) { V.target = 0; V.state = "off"; $("link").textContent = "BAĞLANTI YOK"; document.body.classList.add("ui"); }
+}
+const DEMO = (location.hash.match(/demo=(\w+)/) || [])[1];
+if (DEMO) setInterval(() => { V.state = DEMO; V.target = DEMO === "speaking" ? .35 + .4 * Math.abs(Math.sin(performance.now() / 130) * Math.sin(performance.now() / 410)) : DEMO === "listening" ? .15 : 0; }, 50); else setInterval(vtick, 80);
+
+/* ---------- ayarlar ---------- */
+const VOICE_KEYS = ["provider", "gemini_voice", "gemini_model", "elevenlabs_voice_id", "style", "followup_seconds", "end_silence", "mic_gain", "memory_minutes", "names", "sfx_volume", "sfx_set", "chirp_voice", "chatterbox_exaggeration", "chatterbox_cfg", "freya_seed"];
+const RANGES = ["followup_seconds", "end_silence", "mic_gain", "memory_minutes", "sfx_volume", "chatterbox_exaggeration", "chatterbox_cfg", "freya_seed"];
+const LIMIT_KEYS = ["daily_worker_sessions", "max_parallel_workers", "worker_max_minutes", "scheduled_llm_jobs_per_day", "approval_ttl_seconds"];
+const CC_TOGS = ["chrome", "notify", "watch_all"];
+const EYE_TOGS = ["enabled", "greet", "lock_strangers", "live_control"];
+function drawEye() {
+  const st = S.presence.state, en = st.enroll || {};
+  $("e_status").textContent = st.enrolled ? "(tanıtıldı)" : "(tanıtılmadı)"; $("e_status").className = st.enrolled ? "ok" : "warn";
+  $("e_step").textContent = en.error ? en.error : en.done && en.count ? "Tamam: " + en.count + " kare kaydedildi." : st.camera && st.camera !== "ok" ? st.camera : "";
+  $("e_step").style.color = en.error || (st.camera && st.camera !== "ok" && en.done !== false) ? "var(--amber)" : "";
+}
+let S = null, kFound = null;
+function drawChannel() {
+  const c = S.channel, st = (id, ok, good, bad) => { $(id).textContent = "(" + (ok ? good : bad) + ")"; $(id).className = ok ? "ok" : "warn"; };
+  $("k_active").textContent = "(" + (c.active === "telegram" ? "Telegram" : "iMessage") + ")"; $("k_active").className = "ok";
+  $("k_use_imessage").className = "btn" + (c.active === "imessage" ? " on" : ""); $("k_use_telegram").className = "btn" + (c.active === "telegram" ? " on" : "");
+  $("k_use_imessage").disabled = c.active === "imessage"; $("k_use_telegram").disabled = c.active === "telegram";
+  const miss = c.missing.telegram || [];
+  $("k_miss").textContent = c.active !== "telegram" ? (miss.length ? "Telegram için eksik: " + miss.join(", ") + "." : "") : c.tg_last ? "Telegram'dan son mesajın " + c.tg_last + " saatinde alındı." : "Telegram etkin. Botuna bir mesaj yaz: Jarvis'in aldığı burada görünür. Bir dakikada görünmezse iMESSAGE'A GEÇ ile geri dön.";
+  $("k_miss").className = c.active === "telegram" && c.tg_last ? "ok" : "warn";
+  st("k_s_plugin", c.tg_plugin, "kurulu", "kurulu değil"); $("k_install").style.display = c.tg_plugin ? "none" : "";
+  st("k_s_token", c.tg_token, "kayıtlı" + (c.tg_bot ? ": " + c.tg_bot : ""), "girilmedi");
+  st("k_s_owner", !!c.tg_owner, "tanıtıldı", "tanıtılmadı");
+  $("k_find").disabled = c.active === "telegram" || !c.tg_token;
+}
+async function kanal(body, busy) {
+  note(true, busy || "Çalışıyor...", ""); const r = await post("/api/channel", body);
+  note(r.ok, r.j.msg || "Tamam.", r.j.msg || "Olmadı."); return r;
+}
+const post = async (path, body) => { const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json", "X-Jarvis": "1"}, body: JSON.stringify(body)}); let j = {}; try { j = await r.json(); } catch (e) {} return {ok: r.ok, j}; };
+const note = (ok, good, bad) => { $("saved").textContent = ok ? good : bad; $("saved").style.color = ok ? "var(--green)" : "var(--red)"; };
+function fill(id, opts, val) { $(id).innerHTML = opts.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join(""); if (val != null) $(id).value = val; }
+function showFields() {
+  const p = $("s_provider").value;
+  $("f_gv").style.display = $("f_gm").style.display = $("f_style").style.display = p === "gemini" ? "" : "none";
+  $("f_ev").style.display = p === "elevenlabs" ? "" : "none";
+  $("f_cv").style.display = p === "chirp" ? "" : "none"; $("f_cb").style.display = p === "chatterbox" ? "" : "none"; $("f_fr").style.display = p === "freya" ? "" : "none";
+}
+const tog = (id, on) => { $(id).textContent = on ? "AÇIK" : "KAPALI"; $(id).className = "btn tog " + (on ? "on" : ""); $(id).dataset.on = on ? "1" : ""; };
+const accLine = (name, st) => `<span>${name}</span><span>${st}</span>`;
+function drawAccounts() {
+  const a = S.accounts || {}, st = v => v === "connected" || v === true ? flag(true, "bağlı", "") : v === "needs_auth" ? '<span class="warn"><span class="dot"></span>giriş gerekli</span>' : v == null ? '<span class="dim">ölçülmedi</span>' : flag(false, "", "bağlı değil");
+  const el = a.elevenlabs ? `${a.elevenlabs.used} / ${a.elevenlabs.limit} karakter (${esc(a.elevenlabs.tier)})` : '<span class="dim">ölçülmedi</span>';
+  $("acc_box").innerHTML = `<label>BAĞLANTILAR ${a.checking ? "(ölçülüyor, ~20 sn)" : a.ts ? "(" + esc(a.ts.slice(11)) + ")" : ""}</label><div class="kv">` +
+    accLine("Claude hesabı", a.claude == null ? st(null) : a.claude ? flag(true, "giriş açık" + (a.claude_plan ? " (" + esc(a.claude_plan) + ")" : ""), "") : flag(false, "", "giriş kopmuş")) + accLine("Gmail", st(a.gmail)) + accLine("Google Takvim", st(a.calendar)) +
+    accLine("Mesaj kanalı", flag(true, S.channel.active === "telegram" ? "Telegram" : "iMessage", "")) + accLine("iMessage eklentisi", st(a.imessage)) + accLine("iMessage konuşması", st(a.self_chat)) + accLine("ElevenLabs kredisi", el) + "</div>";
+  for (const k of Object.keys(S.keys)) { $("ks_" + k).textContent = S.keys[k] ? "(kayıtlı: " + S.keys[k] + ")" : "(yok)"; $("ks_" + k).className = S.keys[k] ? "ok" : "bad"; }
+}
+function drawAllow() {
+  $("al_list").innerHTML = S.allowlist.length ? S.allowlist.map(e => `<div class="chip">${esc(e)}<button class="x" data-rm="${esc(e)}" aria-label="çıkar">×</button></div>`).join("") : '<div class="empty">Liste boş: her mail onay ister.</div>';
+  document.querySelectorAll("[data-rm]").forEach(b => b.onclick = async () => { const r = await post("/api/allowlist", {action: "remove", email: b.dataset.rm}); note(r.ok, "Çıkarıldı.", "Çıkarılamadı."); loadSettings(); });
+}
+function drawProfile() { const p = S.profiles.find(x => x.short === $("pr_sel").value); $("pr_cmds").value = p ? p.bash_allow.join("\n") : ""; }
+async function loadSettings(keepProject) {
+  const cur = keepProject ? $("pr_sel").value : null;
+  S = await (await fetch("/api/settings", {cache: "no-store"})).json();
+  const v = S.voice, o = S.options, models = o.models.map(m => [m, m]);
+  fill("s_provider", o.providers, v.provider); fill("s_gemini_voice", o.gemini_voices, v.gemini_voice); fill("s_chirp_voice", o.gemini_voices, v.chirp_voice || v.gemini_voice);
+  fill("s_gemini_model", o.gemini_models, v.gemini_model); fill("s_elevenlabs_voice_id", o.elevenlabs_voices, v.elevenlabs_voice_id);
+  fill("s_model", models, v.model || S.top.dispatcher_model); fill("s_dispatcher_model", models, S.top.dispatcher_model);
+  $("s_style").value = v.style || ""; $("s_names").value = v.names || ""; $("s_sfx_set").value = v.sfx_set || "derin";
+  const def = {mic_gain: 4, memory_minutes: 15, sfx_volume: 0.3, chatterbox_exaggeration: 0.5, chatterbox_cfg: 0.5, freya_seed: 9};
+  for (const k of RANGES) { const val = v[k] == null ? def[k] : v[k]; $("s_" + k).value = val; $("v_" + k).textContent = val; }
+  for (const k of LIMIT_KEYS) $("s_" + k).value = S.top[k];
+  tog("t_voice", S.voice_enabled); tog("t_brief", S.brief.enabled); tog("t_heard", !!v.show_heard); tog("t_sfx", v.sfx !== false); tog("t_early_end", v.early_end !== false); tog("t_duplex", !!v.duplex);
+  fill("c_default_model", models, S.cc.default_model); fill("c_default_mode", o.cc_modes, S.cc.default_mode); $("c_approval").value = S.cc.approval; $("c_daily_limit").value = S.cc.daily_limit;
+  for (const k of CC_TOGS) tog("c_" + k, !!S.cc[k]);
+  for (const k of EYE_TOGS) tog("e_" + k, !!S.presence[k]);
+  $("e_idle_minutes").value = S.presence.idle_minutes; $("e_watch").value = S.presence.watch; drawEye();
+  tog("a_enabled", !!S.away.enabled); $("a_interval_minutes").value = S.away.interval_minutes; $("a_max_per_day").value = S.away.max_per_day;
+  drawMail();
+  $("wm_rows").value = S.webmail.map(r => r.name + " | " + r.url).join("\n");
+  $("brief_time").textContent = String(S.brief.hour).padStart(2, "0") + ":" + String(S.brief.minute).padStart(2, "0");
+  fill("pr_sel", S.profiles.map(p => [p.short, p.name + " (" + p.stack + ")"]), cur || (S.profiles[0] || {}).short);
+  drawProfile(); drawAllow(); drawAccounts(); showFields(); drawChannel();
+}
+async function saveSection(kind) {
+  let body;
+  if (kind === "voice") { const b = {}; for (const k of VOICE_KEYS) { const el = $("s_" + k); b[k] = el.type === "range" ? Number(el.value) : el.value; } if (!b.elevenlabs_voice_id) delete b.elevenlabs_voice_id; body = {voice: b}; }
+  if (kind === "model") body = {voice: {model: $("s_model").value}, top: {dispatcher_model: $("s_dispatcher_model").value}};
+  if (kind === "kamera") { const p = {idle_minutes: parseInt($("e_idle_minutes").value, 10), watch: $("e_watch").value}; for (const k of EYE_TOGS) p[k] = !!$("e_" + k).dataset.on; body = {presence: p}; }
+  if (kind === "cc") { const c = {default_model: $("c_default_model").value, default_mode: $("c_default_mode").value, approval: $("c_approval").value, daily_limit: parseInt($("c_daily_limit").value, 10)}; for (const k of CC_TOGS) c[k] = !!$("c_" + k).dataset.on; body = {cc: c}; }
+  if (kind === "limit") { const t = {}; for (const k of LIMIT_KEYS) t[k] = parseInt($("s_" + k).value, 10); body = {top: t, away: {enabled: !!$("a_enabled").dataset.on, interval_minutes: parseInt($("a_interval_minutes").value, 10), max_per_day: parseInt($("a_max_per_day").value, 10)}}; }
+  const changedDispatcher = kind === "model" && S.top.dispatcher_model !== $("s_dispatcher_model").value;
+  const r = await post("/api/settings", body);
+  if (r.ok && changedDispatcher) await post("/api/restart-dispatcher", {});
+  note(r.ok, "Kaydedildi. Hemen geçerli.", "Kaydedilemedi: " + ((r.j.rejected || []).join(", ") || "geçersiz değer"));
+  if (r.ok) loadSettings(true);
+  return r.ok;
+}
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "p_" + t.dataset.t));
+  $("saved").textContent = "";
+  if (t.dataset.t === "hesap" && !(S.accounts || {}).ts) $("acc_refresh").click();
+  if (t.dataset.t === "durum" || t.dataset.t === "cc") tick();
+});
+$("k_install").onclick = async () => { await kanal({action: "install"}, "Eklenti kuruluyor, bir dakika sürebilir..."); loadSettings(true); };
+$("k_token_save").onclick = async () => { const r = await kanal({action: "token", value: $("k_token").value.trim()}, "Token Telegram'da doğrulanıyor..."); if (r.ok) $("k_token").value = ""; loadSettings(true); };
+$("k_find").onclick = async () => {
+  const r = await kanal({action: "find"}, "Bota yazan son hesap aranıyor..."); kFound = r.ok ? r.j.found : null;
+  $("k_found").textContent = kFound ? kFound.name + (kFound.username ? " (@" + kFound.username + ")" : "") + ", kimlik " + kFound.id + ". Bu sen misin?" : "";
+  $("k_owner").style.display = kFound ? "" : "none";
+};
+$("k_owner").onclick = async () => { if (!kFound) return; const r = await kanal({action: "owner", id: kFound.id}); if (r.ok) { kFound = null; $("k_found").textContent = ""; $("k_owner").style.display = "none"; } loadSettings(true); };
+$("k_test_telegram").onclick = () => kanal({action: "test", channel: "telegram"}, "Gönderiliyor...");
+$("k_test_imessage").onclick = () => kanal({action: "test", channel: "imessage"}, "Gönderiliyor...");
+for (const ch of ["imessage", "telegram"]) $("k_use_" + ch).onclick = async () => { await kanal({action: "switch", channel: ch}, "Kanal değiştiriliyor..."); loadSettings(true); };
+for (const k of CC_TOGS) $("c_" + k).onclick = () => tog("c_" + k, !$("c_" + k).dataset.on);
+for (const [id, key] of [["t_sfx", "sfx"], ["t_early_end", "early_end"], ["t_duplex", "duplex"]]) $(id).onclick = async () => { const r = await post("/api/settings", {voice: {[key]: !$(id).dataset.on}}); note(r.ok, "Kaydedildi.", "Kaydedilemedi."); loadSettings(true); };
+document.querySelectorAll("[data-sfx]").forEach(b => b.onclick = async () => { await post("/api/settings", {voice: {sfx_volume: Number($("s_sfx_volume").value), sfx_set: $("s_sfx_set").value}}); post("/api/sfx", {name: b.dataset.sfx}); });
+$("t_heard").onclick = async () => { const r = await post("/api/settings", {voice: {show_heard: !$("t_heard").dataset.on}}); note(r.ok, "Kaydedildi.", "Kaydedilemedi."); loadSettings(true); };
+for (const k of EYE_TOGS) $("e_" + k).onclick = () => tog("e_" + k, !$("e_" + k).dataset.on);
+let enT = 0;
+function enrollStop() { clearInterval(enT); enT = 0; $("enroll").classList.remove("on"); loadSettings(true); }
+$("en_close").onclick = enrollStop;
+$("e_enroll").onclick = async () => {
+  const r = await post("/api/face", {action: "enroll"});
+  if (!r.ok) return note(false, "", "Başlatılamadı.");
+  $("enroll").classList.add("on"); $("en_img").removeAttribute("src"); $("en_hint").textContent = ""; $("en_step").textContent = "Kamera açılıyor";
+  let n = 0, endAt = 0;
+  enT = setInterval(async () => {
+    n++;
+    const probe = new Image(); probe.onload = () => { $("en_img").src = probe.src; }; probe.src = "/api/face-preview?" + n;
+    if (n % 2) return;
+    try {
+      const en = ((await (await fetch("/api/settings", {cache: "no-store"})).json()).presence.state.enroll) || {};
+      const p = en.progress || 0;
+      $("en_bar").style.strokeDashoffset = 304.7 * (1 - p);
+      $("en_bar").style.stroke = en.error ? "var(--red)" : en.face === false ? "var(--amber)" : "var(--cyan)";
+      $("en_dots").innerHTML = Array.from({length: en.steps || 6}, (_, i) => `<i class="${en.done && !en.error || i < (en.index || 0) ? "on" : ""}"></i>`).join("");
+      $("en_step").textContent = en.error ? en.error : en.done ? "Tamam, seni artık tanıyorum." : (en.step || "Kamera açılıyor");
+      $("en_hint").textContent = en.done ? "" : (en.hint || "");
+      if (en.done && !endAt) endAt = n + (en.error ? 60 : 24);
+      if ((endAt && n >= endAt) || n > 1300) enrollStop();
+    } catch (e) {}
+  }, 110);
+};
+$("e_forget").onclick = async () => { const r = await post("/api/face", {action: "forget"}); note(r.ok, "Yüz kaydı silindi.", "Silinemedi."); setTimeout(() => loadSettings(true), 1500); };
+$("note_add").onclick = async () => { const r = await post("/api/note", {action: "add", text: $("note_new").value}); note(r.ok, "Hafızaya yazıldı.", "Yazılamadı: çok uzun ya da boş."); if (r.ok) { $("note_new").value = ""; tick(); } };
+$("a_enabled").onclick = () => tog("a_enabled", !$("a_enabled").dataset.on);
+/* İş ve okul hesabından gönderim: hesap adı, adres, sunucu ve parola girilir. */
+const ML = [];   // hazır sunucu ayarı: ["Ad", {via: "smtp", host: "mail.ornek.com", port: 587, hint: "isteğe bağlı not"}]
+const mlFirst = () => ML.length ? mlFirst() : (S.mail && S.mail.length ? S.mail[0].name : "+");
+const mlKey = n => String(n).replace(/[çğıöşüÇĞİÖŞÜ]/g, c => "cgiosuCGIOSU"["çğıöşüÇĞİÖŞÜ".indexOf(c)]).toLowerCase();   // Türkçe harfli ve harfsiz yazım aynı hesap
+const mlSaved = n => (S.mail || []).find(a => mlKey(a.name) === mlKey(n));
+function drawMail() {
+  const cur = $("ml_sel").value || mlFirst(), names = ML.map(m => m[0]).concat((S.mail || []).map(a => a.name).filter(n => !ML.some(m => mlKey(m[0]) === mlKey(n))));
+  const stateOf = n => { const a = mlSaved(n); return !a ? "tanımlı değil" : a.via === "outlook" ? "Outlook ile" : a.secret ? "hazır" : "parola eksik"; };
+  fill("ml_sel", names.map(n => [n, n + " (" + stateOf(n) + ")"]).concat([["+", "Başka hesap ekle"]]), cur);
+  if (!$("ml_sel").value) $("ml_sel").value = mlFirst();
+  mailFields();
+}
+function mailFields() {
+  const n = $("ml_sel").value, a = mlSaved(n), d = a || (ML.find(m => m[0] === n) || [0, {via: "smtp", port: 587}])[1], hint = (ML.find(m => m[0] === n) || [0, {}])[1].hint;
+  $("ml_f_name").style.display = n === "+" ? "" : "none"; $("ml_name").value = "";
+  $("ml_from").value = a ? a.from : ""; $("ml_via").value = d.via; $("ml_host").value = d.host || ""; $("ml_port").value = String(d.port || 587);
+  $("ml_user").value = a && a.user !== a.from ? a.user || "" : ""; $("ml_pw").value = ""; $("ml_hint").textContent = hint || "";
+  $("ml_pwstate").textContent = a && a.secret ? "(kayıtlı)" : "(yok)"; $("ml_pwstate").className = a && a.secret ? "ok" : "bad";
+  $("ml_pw").placeholder = a && a.secret ? "değiştirmek için yenisini yaz" : "mail parolan"; $("ml_del").style.display = a ? "" : "none"; mailVia();
+}
+function mailVia() { const o = $("ml_via").value === "outlook"; $("ml_smtp").style.display = o ? "none" : ""; $("ml_ol").style.display = o ? "" : "none"; }
+const mailMsg = (text, cls) => { $("ml_msg").textContent = text; $("ml_msg").className = cls; };
+async function mailDo(body, wait) { mailMsg(wait, "dim"); const r = await post("/api/mail", body); mailMsg(r.j.msg || "Yapılamadı.", r.ok ? "ok" : "bad"); return r; }
+$("ml_sel").onchange = () => { mailMsg("", ""); mailFields(); };
+$("ml_via").onchange = mailVia;
+$("ml_save").onclick = async () => {
+  const n = $("ml_sel").value === "+" ? $("ml_name").value.trim() : $("ml_sel").value, smtp = $("ml_via").value === "smtp";
+  const r = await mailDo({action: "save", name: n, from: $("ml_from").value.trim(), via: $("ml_via").value, host: smtp ? $("ml_host").value.trim() : "",
+    port: smtp ? $("ml_port").value : "", user: smtp ? $("ml_user").value.trim() : "", password: smtp ? $("ml_pw").value : ""}, "Kaydediliyor...");
+  if (r.ok) { await loadSettings(true); $("ml_sel").value = n; mailFields(); }
+};
+$("ml_test").onclick = () => mailDo({action: "test", name: $("ml_sel").value}, "Hesaba giriş deneniyor...");
+let mlDel = 0;
+$("ml_del").onclick = async () => {
+  if (Date.now() - mlDel > 4000) { mlDel = Date.now(); return mailMsg("Silmek için düğmeye bir kez daha bas.", "warn"); }
+  mlDel = 0; const r = await mailDo({action: "remove", name: $("ml_sel").value}, "Siliniyor..."); if (r.ok) loadSettings(true);
+};
+$("wm_save").onclick = async () => { const rows = $("wm_rows").value.split("\n").map(l => l.split("|").map(x => x.trim())).filter(p => p[0]).map(p => ({name: p[0], url: p[1] || ""})); const r = await post("/api/webmail", {rows}); note(r.ok, "Kutular kaydedildi.", "Kaydedilemedi: her satır 'Ad | https://adres' olmalı."); if (r.ok) loadSettings(true); };
+$("b_durum").onclick = async () => { $("drawer").classList.add("open"); await loadSettings(); document.querySelector('.tab[data-t="durum"]').click(); };
+document.querySelectorAll("[data-save]").forEach(b => b.onclick = () => saveSection(b.dataset.save));
+document.querySelectorAll("[data-key]").forEach(b => b.onclick = async () => {
+  const el = $("k_" + b.dataset.key), r = await post("/api/key", {name: b.dataset.key, value: el.value.trim()});
+  el.value = ""; note(r.ok, "Anahtar kaydedildi.", "Anahtar geçersiz görünüyor."); loadSettings(true);
+});
+for (const [id, name] of [["t_voice", "voice"], ["t_brief", "brief"]]) $(id).onclick = async () => {
+  const r = await post("/api/toggle", {name, value: !$(id).dataset.on});
+  note(r.ok, name === "voice" ? "Kaydedildi. Ses bir sonraki yeniden başlatmada değişir." : "Kaydedildi.", "Değiştirilemedi."); loadSettings(true);
+};
+$("al_add").onclick = async () => { const r = await post("/api/allowlist", {action: "add", email: $("al_new").value}); note(r.ok, "Eklendi.", "Geçerli bir e-posta adresi yaz."); if (r.ok) $("al_new").value = ""; loadSettings(true); };
+$("pr_sel").onchange = drawProfile;
+$("pr_save").onclick = async () => { const r = await post("/api/profile", {short: $("pr_sel").value, bash_allow: $("pr_cmds").value.split("\n").map(x => x.trim()).filter(Boolean)}); note(r.ok, "Proje izinleri kaydedildi.", "Kaydedilemedi."); loadSettings(true); };
+$("acc_refresh").onclick = async () => { await post("/api/accounts-refresh", {}); note(true, "Ölçülüyor, yaklaşık 20 saniye.", ""); let n = 0; const t = setInterval(async () => { await loadSettings(true); if (!(S.accounts || {}).checking || ++n > 20) clearInterval(t); }, 3000); };
+$("b_login").onclick = async () => { const r = await post("/api/claude-login", {}); note(r.ok, "Terminal açıldı. Girişi tarayıcıda tamamla.", "Açılamadı."); };
+$("b_restart").onclick = async () => { const r = await post("/api/restart-dispatcher", {}); note(r.ok, "Dispatcher yeniden başlatılıyor (~20 sn).", "Dispatcher çalışmıyor."); };
+$("gear").onclick = () => { $("drawer").classList.toggle("open"); loadSettings(); $("saved").textContent = ""; if ($("drawer").classList.contains("open")) tick(); };
+$("b_close").onclick = () => $("drawer").classList.remove("open");
+$("b_test").onclick = async () => { if (await saveSection("voice")) { await post("/api/voice-test", {}); note(true, "Ses hazırlanıyor, birkaç saniye içinde konuşacak.", ""); } };
+$("s_provider").onchange = showFields;
+for (const k of RANGES) $("s_" + k).oninput = e => $("v_" + k).textContent = e.target.value;
+addEventListener("keydown", e => { if (e.key === "Escape") $("drawer").classList.remove("open"); });
+/* Dogrudan sekme acma: adresin sonuna #tab=kanal yazilirsa ayarlar o sekmede acilir. */
+const TAB = (location.hash.match(/tab=(\w+)/) || [])[1];
+if (TAB && document.querySelector('.tab[data-t="' + TAB + '"]')) (async () => { document.body.classList.add("ui"); $("drawer").classList.add("open"); await loadSettings(); document.querySelector('.tab[data-t="' + TAB + '"]').click(); })();
+
+/* ---------- canlı gövde: akışkan bir enerji varlığı ----------
+   Her kare sıfırdan çizilir. Eskiden kareler üst üste bindirilip yavaşça karartılıyordu: 8 bitlik renk yuvarlaması
+   yüzünden çok soluk ışıklar hiç sönmüyor, siyah ekranda keskin kenarlı, renkli diskler kalıyordu. Artık izler
+   zerrenin kendi geçmişinden çizilir, ışıklar tek seferde ve yumuşak geçişle boyanır, ince bir kumlanma da
+   koyu tonlardaki basamaklanmayı örter. Göz yok: canlılık nefesten, duruştan, sese tepkiden ve çekirdekten gelir. */
+const cv = $("core"), cx = cv.getContext("2d");
+const N = 1700, GRP = 5, SEG = 8, TR = GRP * SEG + 1, FL = [];
+for (let i = 0; i < N; i++) { const sh = .55 + Math.random() * .5; FL.push({th: Math.acos(1 - 2 * Math.random()), ph: Math.random() * 6.283, sh, k: Math.random(), o: Math.random() * 6.283, col: sh < .7 ? 1 : (i % 4 === 0 ? 2 : 0), hx: new Float32Array(TR), hy: new Float32Array(TR), h: 0, n: 0}); }
+const BK = []; for (let b = 0; b < 9; b++) BK.push(new Int16Array(N)); const BC = new Int16Array(9);
+let W = 0, H = 0, DPR = 1;
+function resize() { DPR = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; cx.setTransform(DPR, 0, 0, DPR, 0, 0); for (const p of FL) p.n = 0; }
+addEventListener("resize", resize); resize();
+(function () {   // kumlanma: koyu geçişlerdeki basamakları örten, gözle seçilmeyen ince doku
+  const g = document.createElement("canvas"); g.width = g.height = 128; const q = g.getContext("2d"), im = q.createImageData(128, 128);
+  for (let i = 0; i < im.data.length; i += 4) { im.data[i] = im.data[i + 1] = im.data[i + 2] = 255; im.data[i + 3] = Math.random() * 5; }
+  q.putImageData(im, 0, 0); $("grain").style.backgroundImage = "url(" + g.toDataURL() + ")";
+})();
+// İskelet: yüzeye yayılmış düğümler ve en yakın komşularına bağlar. Akıntıyla esner.
+const NODES = []; for (let i = 0; i < 84; i++) { const y = 1 - (i / 83) * 2, r = Math.sqrt(1 - y * y), a = i * Math.PI * (3 - Math.sqrt(5)); NODES.push({x: Math.cos(a) * r, y, z: Math.sin(a) * r, n: []}); }
+NODES.forEach((a, i) => { a.n = NODES.map((b, j) => [j, (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2]).filter(e => e[0] !== i).sort((p, q) => p[1] - q[1]).slice(0, 3).map(e => e[0]).filter(j => j > i); });
+const RINGS = [{r: 1.08, tx: .9, tz: .2, w: .11, seg: 7}, {r: 1.2, tx: -.5, tz: 1.1, w: -.08, seg: 5}, {r: 1.33, tx: 1.35, tz: -.6, w: .06, seg: 9}, {r: .78, tx: .3, tz: .8, w: -.17, seg: 4}];
+// Her durumun iki rengi var: ana renk ve ona eşlik eden ikinci ton. Geçişler yumuşaktır.
+const PAL = {off: [[70, 110, 120], [60, 84, 120]], idle: [[79, 227, 208], [84, 140, 255]], listening: [[120, 220, 255], [170, 150, 255]],
+             thinking: [[176, 150, 255], [255, 110, 205]], speaking: [[255, 186, 88], [255, 104, 92]]};
+let col = [70, 110, 120], acc = [60, 84, 120], T = 0, last = performance.now(), en = 0, lean = 0, swirl = 0, spin = 0;
+// Ses geçmişi: seviye çekirdekten dışarı doğru bir dalga gibi yayılır, beden sesi "taşır".
+const HN = 96, HIST = new Float32Array(HN); let hi = 0, lvS = 0;
+const hist = d => HIST[(hi - Math.min(HN - 1, d | 0) + HN) % HN];
+/* Canlılık: bedenin bir dikkati var. Dinlerken sana döner, düşünürken yukarı ve yana kayar, konuşurken sesle hafifçe
+   sallanır, uzun süre yalnız kalınca ağırlaşır, seslenince irkilip parlar. Hareketler yumuşaktır, ani sıçrama yok. */
+const LIFE = {gx: 0, gy: 0, tx: 0, ty: 0, nextLook: 0, lid: 0, pulse: 0, nod: 0, prev: "off", active: performance.now(), mx: 0, my: 0, mouseAt: -1e9, startle: 0, lastLvl: 0};
+const rnd = (a, b) => a + Math.random() * (b - a);
+addEventListener("mousemove", e => { LIFE.mx = (e.clientX / innerWidth - .5) * 2; LIFE.my = (e.clientY / innerHeight - .46) * 2; LIFE.mouseAt = performance.now(); });
+function live(now, dt, st, lvl) {
+  const L = LIFE;
+  if (st !== L.prev) {
+    if (st === "listening" && (L.prev === "idle" || L.prev === "off")) { L.pulse = 1; L.startle = .6; }
+    if (L.prev === "off") L.pulse = 1;
+    L.nextLook = 0; L.prev = st;
+  }
+  if (st !== "idle" && st !== "off") L.active = now;
+  if (lvl - L.lastLvl > .2 && st !== "speaking") { L.startle = Math.max(L.startle, .5); L.active = now; }
+  L.lastLvl = lvl;
+  if (now > L.nextLook) {
+    if (now - L.mouseAt < 2600) { L.tx = L.mx * .4; L.ty = L.my * .3; L.nextLook = now + 150; }
+    else if (st === "listening") { L.tx = rnd(-.05, .05); L.ty = rnd(-.04, .04); L.nextLook = now + rnd(1500, 3000); }
+    else if (st === "thinking") { L.tx = rnd(-.45, .45); L.ty = rnd(-.4, -.12); L.nextLook = now + rnd(1600, 3200); }
+    else if (st === "speaking") { L.tx = rnd(-.14, .14); L.ty = rnd(-.08, .08); L.nextLook = now + rnd(1400, 3000); }
+    else if (st === "off") { L.tx = 0; L.ty = .1; L.nextLook = now + 5000; }
+    else { L.tx = rnd(-.4, .4); L.ty = rnd(-.2, .2); L.nextLook = now + rnd(2500, 6000); }
+  }
+  const k = Math.min(1, dt * 1.6); L.gx += (L.tx - L.gx) * k; L.gy += (L.ty - L.gy) * k;
+  const sleepy = st === "idle" ? Math.max(0, Math.min(1, (now - L.active - 90000) / 120000)) : 0;
+  L.lid += (sleepy - L.lid) * Math.min(1, dt * (sleepy < L.lid ? 6 : .6));
+  L.pulse = Math.max(0, L.pulse - dt * 1.1); L.startle = Math.max(0, L.startle - dt * 2.4);
+  L.nod += ((st === "speaking" ? lvl : 0) - L.nod) * Math.min(1, dt * 6);
+  return L;
+}
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const flow = (x, y, z, t) => (Math.sin(x * 1.9 + t * .7) * Math.cos(y * 1.6 - t * .5) + Math.sin(z * 2.3 + t * .9 + x * 1.2) * .6 + Math.sin((x + y + z) * 2.9 - t * 1.1) * .35) / 1.95;
+// Yumuşak ışık: merkezden kenara çan eğrisine yakın düşer, kenarda iz bırakmadan biter.
+const GS = [[0, 1], [.1, .8], [.22, .56], [.36, .34], [.52, .17], [.7, .065], [.86, .018], [1, 0]];
+function glow(x, y, r, rgb, a) {
+  if (a <= .003 || r <= 1) return;
+  const g = cx.createRadialGradient(x, y, 0, x, y, r);
+  for (const q of GS) g.addColorStop(q[0], `rgba(${rgb},${Math.min(1, a * q[1])})`);
+  cx.fillStyle = g; cx.beginPath(); cx.arc(x, y, r, 0, 6.283); cx.fill();
+}
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now; if (!still) T += dt;
+  V.level += (V.target - V.level) * Math.min(1, dt * 14);
+  const st = V.state, lvl = V.level;
+  lvS += ((st === "off" ? 0 : lvl) - lvS) * Math.min(1, dt * 9);      // dalga için yumuşatılmış seviye: iz titremesin
+  hi = (hi + 1) % HN; HIST[hi] = lvS;
+  const want = st === "speaking" ? .22 + lvl * 1.1 : st === "listening" ? .16 + lvl * .9 : st === "thinking" ? .28 : st === "off" ? 0 : lvl * .3;
+  en += (Math.min(1.3, want) - en) * Math.min(1, dt * 9);
+  lean += ((st === "listening" ? 1 : 0) - lean) * Math.min(1, dt * 3);
+  swirl += ((st === "thinking" ? 1 : 0) - swirl) * Math.min(1, dt * 3);
+  const pal = PAL[st] || PAL.idle, kc = Math.min(1, dt * 3);
+  for (let i = 0; i < 3; i++) { col[i] += (pal[0][i] - col[i]) * kc; acc[i] += (pal[1][i] - acc[i]) * kc; }
+  const c = `${col[0] | 0},${col[1] | 0},${col[2] | 0}`, ac = `${acc[0] | 0},${acc[1] | 0},${acc[2] | 0}`;
+  const hot = `${Math.min(255, col[0] + 90) | 0},${Math.min(255, col[1] + 40) | 0},${Math.min(255, col[2] + 40) | 0}`;
+  const L = live(now, dt, st, lvl);
+  const dim = (st === "off" ? .4 : 1) * (1 - L.lid * .3);
+  const breath = (Math.sin(T * (.8 - L.lid * .35)) * .04 + Math.sin(T * .29) * .02) * (1 + L.lid * .6);
+  const beat = Math.pow(Math.max(0, Math.sin(T * 1.6)), 12) * dim;
+  const sp = (st === "off" ? .08 : .32) + en * .9 + swirl * 1.6;
+  spin += dt * (.05 + en * .12 + swirl * .35);
+
+  cx.globalCompositeOperation = "source-over"; cx.clearRect(0, 0, W, H);
+  cx.globalCompositeOperation = "lighter";
+  const R0 = Math.min(W * .8, H) * .29;
+  const ox = W / 2 + Math.sin(T * .19) * W * .012 + L.gx * R0 * .07, oy = H * .46 + Math.cos(T * .15) * H * .016 + L.gy * R0 * .05 + L.nod * R0 * .03 + L.lid * R0 * .04;
+  const R = R0 * (1 + breath + lean * .06 + en * .05 - L.startle * .035 + L.pulse * .03);
+
+  // hale: iki renkli, yumuşak, kenarı görünmez
+  glow(ox, oy, R * 2.6, c, (.17 + en * .12 + L.pulse * .10) * dim);
+  glow(ox - L.gx * R * .3 + Math.sin(T * .23) * R * .2, oy + Math.cos(T * .19) * R * .16, R * 1.8, ac, (.10 + en * .07) * dim);
+
+  // gövdenin tamamı dikkatle birlikte döner
+  const tilt = Math.sin(T * .17) * .22 + L.gy * .5 + L.lid * .22, yaw = spin - L.gx * .7;
+  const ct = Math.cos(tilt), sn = Math.sin(tilt), cs = Math.cos(yaw), ss = Math.sin(yaw);
+  const amp = .17 + en * .24, ft = T * (.5 + en * .8 + swirl * 1.2), rip = st === "off" ? 0 : .11;
+  BC.fill(0);
+  for (let i = 0; i < N; i++) {
+    const p = FL[i];
+    // yüzey akıntısı: enlem boyunca kıvrılan, birbirine dolanan şeritler
+    p.ph += dt * sp * (.5 + .5 * p.k) * (1 + .6 * Math.sin(p.th * 3 + T * .4 + p.o));
+    p.th += dt * sp * .35 * Math.sin(p.ph * 2 + T * .3 + p.o);
+    if (p.th < .05) p.th = .05; else if (p.th > 3.09) p.th = 3.09;
+    const st_ = Math.sin(p.th), x = st_ * Math.cos(p.ph), y = Math.cos(p.th), z = st_ * Math.sin(p.ph);
+    // ses dalgası: iç katmanlar önce, dış katmanlar sonra kabarır
+    const d = p.sh * (1 + amp * flow(x, y, z, ft + p.sh * 2) + rip * hist((p.sh - .55) * 52) + en * .04 * Math.sin(y * 8 - T * 9));
+    const x1 = (x * cs + z * ss) * d, z1 = (-x * ss + z * cs) * d, y1 = y * d * ct - z1 * sn, z2 = y * d * sn + z1 * ct;
+    const f = 2.8 / (2.8 + z2), qx = ox + x1 * R * f, qy = oy + y1 * R * f;
+    if (p.n && Math.abs(qx - p.hx[p.h]) + Math.abs(qy - p.hy[p.h]) > R * .25) p.n = 0;
+    p.h = (p.h + 1) % TR; p.hx[p.h] = qx; p.hy[p.h] = qy; if (p.n < TR) p.n++;
+    const depth = 1 - (z2 + 1.2) / 2.4, b = p.col * 3 + (depth < .4 ? 0 : depth < .62 ? 1 : 2);
+    BK[b][BC[b]++] = i;
+  }
+  // izler: yakın olan parlak ve kalın, uzak olan soluk ve ince, kuyruk başa göre söner
+  const COLS = [c, hot, ac];
+  cx.lineCap = "round";
+  for (let b = 0; b < 9; b++) {
+    const cnt = BC[b]; if (!cnt) continue;
+    const di = b % 3, list = BK[b], base = (.15 + .27 * di) * dim * (.75 + en * .5);
+    cx.lineWidth = (.55 + di * .45) * (1 + en * .45);
+    for (let a = 0; a < SEG; a++) {
+      const need = (a + 1) * GRP + 1, o0 = a * GRP;
+      cx.strokeStyle = `rgba(${COLS[(b / 3) | 0]},${Math.min(1, base * Math.pow(1 - a / SEG, 1.5))})`; cx.beginPath();
+      for (let j = 0; j < cnt; j++) {
+        const p = FL[list[j]]; if (p.n < need) continue;
+        let q = (p.h - o0 + TR * 2) % TR; cx.moveTo(p.hx[q], p.hy[q]);
+        for (let g = 0; g < GRP; g++) { q = q ? q - 1 : TR - 1; cx.lineTo(p.hx[q], p.hy[q]); }
+      }
+      cx.stroke();
+    }
+  }
+  // iskelet ağı
+  const pr = (x, y, z) => { const x1 = x * cs + z * ss, z1 = -x * ss + z * cs, y1 = y * ct - z1 * sn, z2 = y * sn + z1 * ct, f = 2.8 / (2.8 + z2); return [ox + x1 * R * f, oy + y1 * R * f, z2]; };
+  const NP = NODES.map(n => { const d = 1.0 * (1 + amp * .7 * flow(n.x, n.y, n.z, ft) + rip * .5 * hist(24)); return pr(n.x * d, n.y * d, n.z * d); });
+  cx.lineWidth = .7;
+  for (let i = 0; i < NODES.length; i++) {
+    const a = NP[i], da = 1 - (a[2] + 1.2) / 2.4;
+    for (const j of NODES[i].n) { const b = NP[j]; cx.strokeStyle = `rgba(${c},${Math.min(.5, (.05 + .16 * da + en * .1 + swirl * .12 * Math.abs(Math.sin(T * 7 + i))) * dim)})`; cx.beginPath(); cx.moveTo(a[0], a[1]); cx.lineTo(b[0], b[1]); cx.stroke(); }
+    cx.fillStyle = `rgba(${hot},${Math.min(.9, (.14 + .5 * da + en * .3) * dim)})`; cx.beginPath(); cx.arc(a[0], a[1], .9 + da * .8, 0, 6.283); cx.fill();
+  }
+  // halkalar: konuşurken ses dalgası üzerlerinde gezer, düşünürken hızla döner, dinlerken sana döner
+  for (let k = 0; k < RINGS.length; k++) {
+    const g_ = RINGS[k], rot = T * g_.w * (1 + swirl * 9 + en * 2) + k;
+    const tx = g_.tx * (1 - lean * .75) + Math.sin(T * .2 + k) * .15, tz = g_.tz * (1 - lean * .75);
+    const ctx_ = Math.cos(tx), stx = Math.sin(tx), ctz = Math.cos(tz), stz = Math.sin(tz);
+    cx.lineWidth = k === 3 ? 1 : 1.2;
+    let prev = null;
+    for (let i = 0; i <= 120; i++) {
+      const a = (i / 120) * 6.283 + rot, on = Math.sin(a * g_.seg - rot * 3) > -.55;
+      const rr = g_.r * (1 + en * .07 * Math.sin(a * (6 + k * 3) - T * (7 + k)) + beat * .012 + rip * .12 * hist(30 + k * 6));
+      const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      const y1 = y * ctx_, z1 = y * stx, x2 = x * ctz - y1 * stz, y2 = x * stz + y1 * ctz;
+      const q = [ox + x2 * R * (2.8 / (2.8 + z1)), oy + y2 * R * (2.8 / (2.8 + z1)), z1];
+      if (prev && on) { cx.strokeStyle = `rgba(${k % 2 ? ac : c},${Math.min(.7, (.09 + .22 * (1 - (z1 + 1.4) / 2.8) + en * .25) * dim)})`; cx.beginPath(); cx.moveTo(prev[0], prev[1]); cx.lineTo(q[0], q[1]); cx.stroke(); }
+      prev = q;
+    }
+  }
+  // çekirdek: bedenin kalbi. Nabız atar, sesle büyür, içinde yavaşça dolanan ışık kümeleri vardır.
+  const kx = ox + L.gx * R * .1, ky = oy + L.gy * R * .08, hr = R * (.5 + beat * .05 + en * .22 + L.pulse * .08);
+  // konuşurken ve dinlerken çekirdekten çıkan ışınlar: boyları sesin yakın geçmişini izler, uca doğru söner
+  if (en > .05) {
+    cx.lineWidth = 1.1;
+    const pw = Math.min(1, en * 2) * dim;
+    for (let i = 0; i < 90; i++) {
+      const a = (i / 90) * 6.283 + spin * .5 + Math.sin(i * 12.9) * .03;
+      const v = (.5 + .5 * Math.sin(i * 2.4 + T * 1.7)) * (.5 + .5 * Math.sin(i * .9 - T * 1.1)) * (.45 + 1.5 * hist(i % 16));
+      const r0 = R * .12, len = R * en * (.14 + .8 * Math.min(1, v)), ca = Math.cos(a), sa = Math.sin(a);
+      for (let q = 0; q < 3; q++) {
+        cx.strokeStyle = `rgba(${q ? c : hot},${Math.min(.55, (.10 + .34 * v) * pw * (1 - q * .34))})`;
+        cx.beginPath(); cx.moveTo(kx + ca * (r0 + len * q / 3), ky + sa * (r0 + len * q / 3)); cx.lineTo(kx + ca * (r0 + len * (q + 1) / 3), ky + sa * (r0 + len * (q + 1) / 3)); cx.stroke();
+      }
+    }
+  }
+  // çekirdek: bedenin kalbi. Nabız atar, sesle büyür, içinde yavaşça dolanan ışık kümeleri vardır.
+  glow(kx, ky, hr, c, (.36 + en * .28 + beat * .08) * dim);
+  for (let i = 0; i < 6; i++) {
+    const a = T * (.3 + i * .09) * (i % 2 ? -1 : 1) * (1 + swirl * 3 + en * .8) + i * 1.9;
+    const rr = R * (.09 + .06 * Math.sin(T * .6 + i * 2.1) + .10 * hist(i * 4) + en * .03);
+    glow(kx + Math.cos(a) * rr, ky + Math.sin(a * 1.3 + i) * rr * .85, R * (.2 + .05 * Math.sin(T * .9 + i)), i % 2 ? ac : hot, (.17 + en * .2 + .2 * hist(i * 3)) * dim);
+  }
+  glow(kx, ky, hr * .3, "255,255,255", (.13 + en * .3 + beat * .08 + L.pulse * .2) * dim);
+  if (L.pulse > 0) glow(ox, oy, R * (1.3 + (1 - L.pulse) * 1.6), hot, .2 * L.pulse * dim);   // fark etme: yumuşak bir parlama
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

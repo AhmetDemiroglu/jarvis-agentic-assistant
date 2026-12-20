@@ -1,0 +1,136 @@
+"""Kullaniciya LLM'siz bildirim: etkin kanala gore iMessage self-chat ya da Telegram. Hedef bilinmiyorsa dosyaya dusurur."""
+import os
+import subprocess
+
+from . import core
+
+# Metin ve sohbet kimligi argv ile gider, AppleScript kaynagina gomulmez (resmi plugin ile ayni yontem).
+SEND_SCRIPT = """on run argv
+  tell application "Messages" to send (item 1 of argv) to chat id (item 2 of argv)
+end run"""
+FILE_SCRIPT = """on run argv
+  tell application "Messages" to send (POSIX file (item 1 of argv)) to chat id (item 2 of argv)
+end run"""
+
+PREFIX = "[JARVIS]"
+
+
+QUEUE = "send-queue.jsonl"
+
+
+def send_to_self(text, kind="info"):
+    """Bildirimi kuyruga yazar. Gonderimi tek bir surec (gonderici) yapar: macOS otomasyon izni o surece verilmistir.
+    Claude'un icinden cagrilan osascript izin alamayip takildigi icin dogrudan gonderilmez.
+    Donus: (kuyruga_girdi_mi, aciklama)."""
+    body = "%s %s" % (PREFIX, text)
+    if os.environ.get("JARVIS_NOTIFY") == "file":
+        core.append_jsonl(core.p("state", "outbox.jsonl"),
+                          {"ts": core.iso(), "kind": kind, "text": body, "sent": False, "note": "dosya modu"})
+        return False, "dosya modu"
+    why = _no_target()
+    if why:
+        core.append_jsonl(core.p("state", "outbox.jsonl"),
+                          {"ts": core.iso(), "kind": kind, "text": body, "sent": False, "note": why})
+        return False, why
+    core.append_jsonl(core.p("state", QUEUE), {"ts": core.iso(), "kind": kind, "text": body})
+    return True, "kuyrukta"
+
+
+def _no_target():
+    from . import channel
+    if channel.active() == "telegram":
+        return "" if channel.tg_token() and channel.tg_owner() else "Telegram tanimli degil"
+    return "" if core.self_chat_ids() else "self-chat tanimli degil"
+
+
+def send_files(paths, caption=""):
+    """Dosyalari (ekran goruntusu, rapor) kullaniciya yollar. Yalniz reports klasorundeki dosyalar gider."""
+    root = os.path.realpath(core.p("reports"))
+    good = [f for f in paths if os.path.realpath(f).startswith(root + os.sep) and os.path.isfile(f)][:6]
+    if not good or os.environ.get("JARVIS_NOTIFY") == "file" or _no_target():
+        core.append_jsonl(core.p("state", "outbox.jsonl"),
+                          {"ts": core.iso(), "kind": "file", "text": "%s %s" % (caption, good), "sent": False, "note": "gonderilmedi"})
+        return False
+    core.append_jsonl(core.p("state", QUEUE), {"ts": core.iso(), "kind": "file", "text": caption, "files": good})
+    return True
+
+
+def drain_queue():
+    """Gonderici: kuyruktaki bildirimleri sirayla yollar. HUD sureci 2 saniyede bir cagirir."""
+    path = core.p("state", QUEUE)
+    if not os.path.exists(path) or not os.path.getsize(path):
+        return 0
+    work = path + ".isleniyor"
+    try:
+        os.replace(path, work)
+    except OSError:
+        return 0
+    rows = core.read_jsonl(work)
+    os.unlink(work)
+    for r in rows:
+        if r.get("kind") == "file":
+            _send_files_now(r.get("files") or [], r.get("text", ""))
+        else:
+            _send_now(r.get("text", ""), r.get("kind", "info"))
+    return len(rows)
+
+
+def _try_send(body, chat):
+    try:
+        res = subprocess.run(["/usr/bin/osascript", "-", body, chat], input=SEND_SCRIPT,
+                             capture_output=True, text=True, timeout=15)
+        return res.returncode == 0, ("" if res.returncode == 0 else (res.stderr.strip() or "osascript %d" % res.returncode))
+    except subprocess.TimeoutExpired:
+        return False, "zaman asimi"
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)[:120]
+
+
+def _send_files_now(files, caption):
+    from . import channel
+    done = 0
+    if channel.active() != "telegram" and caption:
+        # iMessage'da dosya self-chat'e duser ve dispatcher'a gelen mesaj gibi gorunur: once ne oldugunu soyleyen bildirim gider.
+        _send_now("%s %s (%d dosya, birazdan gelir)" % (PREFIX, caption, len(files)), "file")
+    for i, f in enumerate(files):
+        if channel.active() == "telegram":
+            ok, note = channel.tg_send_file(f, caption if i == 0 else "")
+        else:
+            chats = core.self_chat_ids()
+            try:
+                res = subprocess.run(["/usr/bin/osascript", "-", f, chats[0]], input=FILE_SCRIPT,
+                                     capture_output=True, text=True, timeout=30) if chats else None
+                ok, note = bool(res and res.returncode == 0), ("" if res and res.returncode == 0 else "gonderilemedi")
+            except Exception as e:  # noqa: BLE001
+                ok, note = False, str(e)[:80]
+        done += 1 if ok else 0
+        core.append_jsonl(core.p("state", "outbox.jsonl"),
+                          {"ts": core.iso(), "kind": "file", "text": os.path.basename(f), "sent": ok, "note": note})
+    return done
+
+
+def _send_now(body, kind):
+    from . import channel
+    if channel.active() == "telegram":
+        sent, note = channel.tg_send(body)
+        core.append_jsonl(core.p("state", "outbox.jsonl"),
+                          {"ts": core.iso(), "kind": kind, "text": body, "sent": sent, "note": note})
+        return sent, note
+    chats = core.self_chat_ids()
+    sent, note = False, "self-chat tanimli degil"
+    if chats:
+        body = body.replace("**", "")     # iMessage bicim gostermez: kalin isaretleri yildiz olarak kalmasin
+        sent, note = _try_send(body, chats[0])
+        if not sent and note == "zaman asimi":
+            # Messages betik cagrilarina cevap vermiyor (gozlendi: asili bir gonderim tum kuyrugu kilitliyor).
+            # Uygulamayi arka planda yeniden baslatip bir kez daha dener.
+            subprocess.run(["/usr/bin/killall", "Messages"], capture_output=True)
+            import time
+            time.sleep(2)
+            subprocess.run(["/usr/bin/open", "-gja", "Messages"], capture_output=True)
+            time.sleep(6)
+            sent, note = _try_send(body, chats[0])
+            core.event("notify", "Messages takildi, yeniden baslatildi: %s" % ("gonderildi" if sent else "yine basarisiz"))
+    core.append_jsonl(core.p("state", "outbox.jsonl"),
+                      {"ts": core.iso(), "kind": kind, "text": body, "sent": sent, "note": note})
+    return sent, note

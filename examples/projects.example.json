@@ -1,0 +1,12 @@
+{
+  "projects": [
+    {
+      "name": "Mavi Panel",
+      "short": "mavi-panel",
+      "aliases": ["mavi", "panel"],
+      "path": "/Users/deniz/Dev/mavi-panel",
+      "stack": "Vite + React, TypeScript",
+      "test_cmds": ["npm run build*", "npm run lint*", "npm test*"]
+    }
+  ]
+}

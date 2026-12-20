@@ -1,0 +1,18 @@
+{
+  "owner_name": "Deniz Aksöz",
+  "dev_root": "/Users/deniz/Dev",
+  "dev_subdirs": ["Urunler"],
+  "cache_dir": "",
+  "key_files": [],
+  "dispatcher_model": "haiku",
+  "morning_brief": {"enabled": true, "hour": 8, "minute": 30},
+  "voice": {
+    "enabled": false,
+    "provider": "gemini",
+    "stt_hint": "Proje ve kisi adlari: Urunler, Mavi Panel, Claude Code."
+  },
+  "presence": {"enabled": false, "lat": 41.01, "lon": 28.98, "city": "Istanbul"},
+  "cc": {"default_model": "sonnet", "approval": "smart", "synonyms": {"okul": ["kampus"]}},
+  "claude_settings": {"deny": [], "disabled_plugins": []},
+  "channel": {"active": "imessage"}
+}
