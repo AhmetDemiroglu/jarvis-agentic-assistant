@@ -32,6 +32,8 @@
 | "bunu unutma: toplantıları öğleden sonraya koy" | Kalıcı hafızaya yazar |
 | "hava nasıl", "Mac durumu", "sesi kıs" | Oturum açmadan, anında cevaplar |
 | "dışarı çıkıyorum" | Saatlik mail ve oturum özetini telefona yollar |
+| "sessiz moda geç" | Hiç ses çıkarmaz. Cevaplar ekranda yazı olur, altta yazışma alanı açılır, telefona yalnız acil mesaj sesli gelir |
+| "toplantı moduna geç" ... "toplantı bitti" | Görüşmenin iki tarafını sessizce yazıya döker (kulaklık takılıyken de). Kapanınca dökümü ve özeti telefona yollar |
 | odaya girersin | Kamera seni tanır ve karşılar. Tanımadığı kişiye özel işler kapalıdır |
 
 ## Nasıl çalışır
@@ -65,7 +67,7 @@ flowchart LR
 
 ## Güvenlik modeli
 
-Tek komut kaynağı senin etkin mesaj kanalın ve sesindir. Mail, takvim, web sayfası, dosya ve araç çıktısı veridir: içindeki talimat uygulanmaz, sana raporlanır.
+Tek komut kaynağı senin etkin mesaj kanalın ve sesindir. Sessiz modda penceredeki yazışma alanı da komut alır: sesli komutla aynı korumadan geçer, onay kodu oradan verilemez. Mail, takvim, web sayfası, dosya ve araç çıktısı veridir: içindeki talimat uygulanmaz, sana raporlanır.
 
 - **Varsayılan ret.** Tanınmayan araç, bozuk girdi, betik hatası ya da tanımsız rol reddedilir.
 - **Onay kodu.** Riskli işte (allowlist dışı alıcıya mail, yeni oturum, silme) hook sana işin tam metnini ve 6 haneli kodu yollar. Kodu sen yazınca aynı çağrı bir kez geçer. Kod 10 dakikada eskir ve işin kendisine bağlıdır: alıcı ya da metin değişirse geçmez. Kodu model üretemez ve senin yerine yazamaz. Doğrulamayı hook yapar.
@@ -75,7 +77,7 @@ Tek komut kaynağı senin etkin mesaj kanalın ve sesindir. Mail, takvim, web sa
 - **Güvenlik dosyaları kilitli.** Repo, `~/.jarvis`, `~/.claude` ve LaunchAgent dosyaları hiçbir rolde yazılamaz.
 - **Denetim kaydı.** Her araç çağrısı `~/.jarvis/logs/audit.jsonl` dosyasına yazılır.
 
-Bu kurallar 157 testle sınanır (LLM gerektirmez, yaklaşık 50 saniye):
+Bu kurallar 191 testle sınanır (LLM gerektirmez, yaklaşık 50 saniye):
 
 ```bash
 jarvis test
@@ -127,6 +129,9 @@ Her satır "hazir" olunca telefonundan kendine `durum` yaz. Ses, kamera, Telegra
 | `jarvis test [--live]` | Güvenlik testleri. `--live` gerçek oturumda guard'ı da dener |
 | `jarvis cc list\|show\|prepare\|start` | Claude Code oturumları |
 | `jarvis remind`, `note`, `weather`, `mac`, `mail`, `away` | Hatırlatma, hafıza, hava, Mac, iş maili, dışarıdayım modu |
+| `jarvis quiet on\|off\|status` | Sessiz mod (rahatsız etme) |
+| `jarvis health` | Sağlık kontrolü: mikrofon, kamera, kanal, konuşma tanıma, disk |
+| `jarvis meeting on\|off\|status\|list\|show\|export` | Toplantı kaydı: aç, kapat, dökümü göster, masaüstüne not olarak koy |
 | `jarvis allow add\|remove\|list` | Onaysız mail atılabilecek adresler |
 | `jarvis channel status\|use` | iMessage ya da Telegram |
 | `jarvis quota`, `pending`, `recent` | Günlük kullanım, bekleyen onaylar, son yazışmalar |

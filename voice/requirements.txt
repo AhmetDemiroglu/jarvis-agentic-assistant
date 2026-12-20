@@ -8,3 +8,4 @@ requests
 pyobjc-framework-AVFoundation
 pyobjc-framework-Quartz
 pyobjc-framework-CoreAudio
+sherpa-onnx

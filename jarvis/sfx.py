@@ -178,6 +178,9 @@ def play(name, wait=False, force=False):
         conf = core.config().get("voice") or {}
         if name not in NAMES or (not force and not conf.get("sfx", True)):
             return None
+        from . import quiet
+        if quiet.is_on():       # sessiz mod: deneme dugmesi dahil hicbir efekt calmaz
+            return None
         ensure()
         vol = min(1.0, max(0.02, float(conf.get("sfx_volume", 0.3))))
         proc = subprocess.Popen(["/usr/bin/afplay", "-v", "%.2f" % vol, path(name)],

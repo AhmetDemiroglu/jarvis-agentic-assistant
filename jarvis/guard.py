@@ -52,7 +52,7 @@ IMESSAGE_REPLY_RE = re.compile(r"^mcp__plugin_imessage_imessage__reply$")
 TELEGRAM_RE = re.compile(r"^mcp__plugin_telegram_telegram__(\w+)$")
 EMAIL_RE = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+$")
 
-DISPATCHER_CLI = {"status", "projects", "models", "quota", "pending", "session", "kill", "cc", "away", "webmail", "weather", "recent", "remind", "note", "mac", "profile", "look", "mail"}
+DISPATCHER_CLI = {"status", "projects", "models", "quota", "pending", "session", "kill", "cc", "away", "webmail", "weather", "recent", "remind", "note", "mac", "profile", "look", "mail", "meeting", "quiet", "health"}
 DISPATCHER_CC_SUB = {"list", "show", "prepare", "start", "stop", "modes"}
 DISPATCHER_SESSION_SUB = {"prepare", "list", "report", "stop", "start"}
 
@@ -605,6 +605,29 @@ def decide_dispatcher_bash(cmd, role="dispatcher"):
         return "deny", "Kullanim: jarvis profile show|status (yenileme kendiliginden olur).", cmd
     if sub == "weather" and (len(toks) > 8 or any(not re.match(r"^[\w.'-]{1,40}$", t) for t in toks[2:])):
         return "deny", "Kullanim: jarvis weather [yer adi]", cmd
+    if sub == "health" and len(toks) != 2:
+        return "deny", "Kullanim: jarvis health", cmd
+    if sub == "quiet" and (len(toks) != 3 or toks[2] not in ("on", "off", "status")):
+        return "deny", "Kullanim: jarvis quiet on|off|status", cmd
+    if sub == "meeting":
+        act, rest = (toks[2] if len(toks) > 2 else "status"), toks[3:]
+        usage = "Kullanim: jarvis meeting on [baslik]|off|status|list|show [kayit|son] [--from DK] [--to DK]|export [kayit|son]"
+        if act == "remind":
+            ok = (len(rest) == 4 and re.match(r"^[\w.-]{1,40}$", rest[0]) and re.match(r"^(hepsi|\d{1,2}(,\d{1,2}){0,7})$", rest[1])
+                  and rest[2] == "--at" and re.match(r"^[\d:+ .a-z-]{2,24}$", rest[3]))
+            return ("allow", "", cmd) if ok else ("deny", "Kullanim: jarvis meeting remind <kayit|son> <hepsi|1,3> --at '2026-12-24 10:00'", cmd)
+        if act not in ("on", "off", "status", "list", "show", "export", "actions") or len(rest) > 8:
+            return "deny", usage, cmd
+        if any(not re.match(r"^[\w.'-]{1,40}$", t) and t not in ("--from", "--to") for t in rest):
+            return "deny", usage, cmd
+        if act in ("off", "status", "list") and rest:
+            return "deny", usage, cmd
+        if act == "on":
+            # Kayit baslatmak gizlilige dokunur: okunan bir mail ya da sayfa baslatamaz, yalniz kullanicinin kendi istegi.
+            from . import cc
+            if not cc.trusted_request(role):
+                return "approval", "toplanti kaydi baslatma", cmd
+        return "allow", "", cmd
     if sub == "away" and (len(toks) != 3 or toks[2] not in ("on", "off", "status")):
         return "deny", "Kullanim: jarvis away on|off|status", cmd
     if sub == "cc":

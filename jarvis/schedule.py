@@ -147,6 +147,6 @@ def fire(r):
                 ("yazamadım, vazgeçtim: " if last else "yazamadım, 10 dakikada bir yeniden deneyeceğim: ") + msg[:200]), kind="schedule")
         core.event("schedule", "Oturum mesaji %s: %s" % ("gonderildi" if code == 0 else "gonderilemedi", r["id"]))
         return code == 0
-    notify.send_to_self("Hatırlatma: %s" % cc._mask(r["text"]), kind="schedule")
+    notify.send_to_self("Hatırlatma: %s" % cc._mask(r["text"]), kind="schedule", urgent=True)
     cc.announce(core.voc() + "hatırlatma: %s" % r["text"][:200], urgent=True)
     core.event("schedule", "Hatirlatma gonderildi: %s" % r["id"])

@@ -168,16 +168,17 @@ def _chunks(text, limit=3500):
     return parts + ([cur] if cur else [])
 
 
-def tg_send(text):
+def tg_send(text, silent=False):
+    """silent: mesaj gelir ama telefon ses ve titresimle haber vermez (Bot API disable_notification)."""
     owner = tg_owner()
     if not owner:
         return False, "Telegram sahibi tanimli degil"
     last = (True, "")
     for n, part in enumerate(_chunks(text)):
         body = tg_html(part) if n == 0 else tg_html("\n" + part)[1:]      # baslik yalniz ilk parcada
-        last = tg_call("sendMessage", {"chat_id": owner, "text": body, "parse_mode": "HTML", "disable_web_page_preview": True})
+        last = tg_call("sendMessage", {"chat_id": owner, "text": body, "parse_mode": "HTML", "disable_web_page_preview": True, "disable_notification": bool(silent)})
         if not last[0]:   # bicim reddedilirse mesaj kaybolmaz: duz metin olarak yeniden gider
-            last = tg_call("sendMessage", {"chat_id": owner, "text": part, "disable_web_page_preview": True})
+            last = tg_call("sendMessage", {"chat_id": owner, "text": part, "disable_web_page_preview": True, "disable_notification": bool(silent)})
         if not last[0]:
             return False, last[1]
     return True, ""

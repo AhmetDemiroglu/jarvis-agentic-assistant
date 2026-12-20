@@ -18,7 +18,7 @@ PREFIX = "[JARVIS]"
 QUEUE = "send-queue.jsonl"
 
 
-def send_to_self(text, kind="info"):
+def send_to_self(text, kind="info", urgent=False):
     """Bildirimi kuyruga yazar. Gonderimi tek bir surec (gonderici) yapar: macOS otomasyon izni o surece verilmistir.
     Claude'un icinden cagrilan osascript izin alamayip takildigi icin dogrudan gonderilmez.
     Donus: (kuyruga_girdi_mi, aciklama)."""
@@ -32,7 +32,7 @@ def send_to_self(text, kind="info"):
         core.append_jsonl(core.p("state", "outbox.jsonl"),
                           {"ts": core.iso(), "kind": kind, "text": body, "sent": False, "note": why})
         return False, why
-    core.append_jsonl(core.p("state", QUEUE), {"ts": core.iso(), "kind": kind, "text": body})
+    core.append_jsonl(core.p("state", QUEUE), {"ts": core.iso(), "kind": kind, "text": body, "urgent": bool(urgent)})
     return True, "kuyrukta"
 
 
@@ -71,7 +71,7 @@ def drain_queue():
         if r.get("kind") == "file":
             _send_files_now(r.get("files") or [], r.get("text", ""))
         else:
-            _send_now(r.get("text", ""), r.get("kind", "info"))
+            _send_now(r.get("text", ""), r.get("kind", "info"), bool(r.get("urgent")))
     return len(rows)
 
 
@@ -109,10 +109,15 @@ def _send_files_now(files, caption):
     return done
 
 
-def _send_now(body, kind):
-    from . import channel
+def _send_now(body, kind, urgent=False):
+    from . import channel, quiet
+    # Sessiz mod: acil olmayan mesaj Telegram'da bildirim sesi olmadan gelir, iMessage'da mod kapanana kadar bekler.
+    calm = quiet.is_on() and not quiet.is_urgent(kind, body, urgent)
+    if calm and channel.active() != "telegram":
+        quiet.hold({"ts": core.iso(), "kind": kind, "text": body, "urgent": False})
+        return False, "sessiz modda bekletildi"
     if channel.active() == "telegram":
-        sent, note = channel.tg_send(body)
+        sent, note = channel.tg_send(body, silent=calm)
         core.append_jsonl(core.p("state", "outbox.jsonl"),
                           {"ts": core.iso(), "kind": kind, "text": body, "sent": sent, "note": note})
         return sent, note

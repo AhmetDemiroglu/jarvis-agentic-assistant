@@ -578,6 +578,62 @@ def cmd_away(args):
         out(away.status_text())
 
 
+def cmd_meeting(args):
+    """Toplanti modu: on [baslik] | off | status | list | show [kayit|son] [--from DK] [--to DK] | export [kayit|son]"""
+    from . import meeting
+    sub_ = args[0] if args else "status"
+    rest = args[1:]
+    if sub_ in ("on", "ac", "basla") and os.environ.get("JARVIS_ROLE") == "voice":
+        # Sesli konusmanin icinden istendi: dinleyici su an bu cevabi bekliyor, kaydi cevap bitince kendisi baslatir
+        # ve karsi tarafin sesinin alinip alinmadigini kendi soyler.
+        meeting.request(True, " ".join(rest), by="voice")
+        out("Kayit, sen cevabini bitirince baslayacak. Durumu dinleyici kendisi sesli soyleyecek: cevabin yalniz 'Tamam.' olsun.")
+    elif sub_ in ("on", "ac", "basla"):
+        out(meeting.turn_on(" ".join(rest), by=os.environ.get("JARVIS_ROLE") or "komut"))
+    elif sub_ in ("off", "kapat", "bitir"):
+        out(meeting.turn_off(by=os.environ.get("JARVIS_ROLE") or "komut"))
+    elif sub_ == "list":
+        out(meeting.list_text())
+    elif sub_ == "show":
+        def num(flag):
+            return float(rest[rest.index(flag) + 1]) if flag in rest and rest.index(flag) + 1 < len(rest) else None
+        ref = rest[0] if rest and not rest[0].startswith("--") else "son"
+        out(meeting.show(ref, num("--from"), num("--to")))
+    elif sub_ == "export":
+        out(meeting.export(rest[0] if rest else "son"))
+    elif sub_ == "actions":
+        out(meeting.actions_text(rest[0] if rest else "son"))
+    elif sub_ == "remind":
+        o, pos = _opts(rest, ("--at",))
+        if len(pos) != 2 or "at" not in o:
+            out("Kullanim: jarvis meeting remind <kayit|son> <hepsi|1,3> --at '2026-12-24 10:00'")
+            sys.exit(2)
+        code, msg = meeting.remind(pos[0], pos[1], o["at"])
+        out(msg)
+        sys.exit(code)
+    elif sub_ == "_finish" and rest:
+        out(meeting.finish(rest[0]))
+    else:
+        out(meeting.status_text())
+
+
+def cmd_health(args):
+    from . import health
+    out(health.text())
+
+
+def cmd_quiet(args):
+    """Sessiz mod: on | off | status"""
+    from . import quiet
+    sub_ = args[0] if args else "status"
+    if sub_ in ("on", "ac"):
+        out(quiet.set_on(True, by=os.environ.get("JARVIS_ROLE") or "komut"))
+    elif sub_ in ("off", "kapat"):
+        out(quiet.set_on(False, by=os.environ.get("JARVIS_ROLE") or "komut"))
+    else:
+        out(quiet.status_text())
+
+
 def cmd_weather(args):
     from . import weather
     code, msg = weather.report(" ".join(args))
@@ -883,7 +939,7 @@ COMMANDS = {
     "doctor": cmd_doctor, "test": cmd_test, "kill": cmd_kill, "attach": cmd_attach, "projects": cmd_projects,
     "models": cmd_models, "quota": cmd_quota, "pending": cmd_pending, "session": cmd_session, "brief": cmd_brief,
     "ask": cmd_ask, "self": cmd_self, "channel": cmd_channel, "allow": cmd_allow, "notify-test": cmd_notify_test, "notify": cmd_notify, "hud": cmd_hud,
-    "cc": cmd_cc, "away": cmd_away, "mail": cmd_mail, "profile": cmd_profile, "look": cmd_look, "webmail": cmd_webmail, "recent": cmd_recent, "remind": cmd_remind, "note": cmd_note, "mac": cmd_mac, "weather": cmd_weather, "_run": cmd__run, "_dispatcher": cmd__dispatcher, "_hud": cmd__hud, "_voice": cmd__voice,
+    "cc": cmd_cc, "away": cmd_away, "meeting": cmd_meeting, "quiet": cmd_quiet, "health": cmd_health, "mail": cmd_mail, "profile": cmd_profile, "look": cmd_look, "webmail": cmd_webmail, "recent": cmd_recent, "remind": cmd_remind, "note": cmd_note, "mac": cmd_mac, "weather": cmd_weather, "_run": cmd__run, "_dispatcher": cmd__dispatcher, "_hud": cmd__hud, "_voice": cmd__voice,
 }
 
 

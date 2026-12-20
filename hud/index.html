@@ -16,9 +16,26 @@
   canvas#core { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   .grain { position: fixed; inset: 0; pointer-events: none; }
   .vig { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(circle at 50% 47%, transparent 45%, rgba(3,7,10,.8) 100%); }
-  header { position: fixed; top: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 14px 18px; z-index: 3; opacity: 0; transition: opacity .6s; }
-  body.ui header, header:focus-within { opacity: 1; }
+  header { position: fixed; top: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 14px 18px; z-index: 3; }
+  header > * { opacity: 0; transition: opacity .6s; }
+  body.ui header > *, header:focus-within > *, header > .on, header > #link { opacity: 1; }
   #link { color: var(--red); font-size: 10px; letter-spacing: .18em; }
+  #rec { display: none; position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 6; align-items: center; gap: 9px; padding: 7px 14px; border: 1px solid rgba(255,90,90,.45); border-radius: 999px; background: rgba(20,6,8,.6); color: #ffb3b3; font-size: 11px; letter-spacing: .16em; cursor: pointer; }
+  #rec.on { display: flex; }
+  #chat { display: none; position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); width: min(720px, 86vw); z-index: 5; }
+  body.quiet #chat { display: block; }
+  body.quiet .voice { display: none; }
+  #chat_log { max-height: 34vh; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding: 4px 2px 10px; scrollbar-width: none; mask-image: linear-gradient(to bottom, transparent 0, #000 28px); }
+  #chat_log::-webkit-scrollbar { display: none; }
+  #chat_log div { max-width: 82%; padding: 7px 12px; border-radius: 12px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+  #chat_log .me { align-self: flex-end; background: rgba(79,227,208,.12); border: 1px solid rgba(79,227,208,.22); color: #d8fbf5; }
+  #chat_log .jv { align-self: flex-start; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09); color: #cfdcdc; }
+  #chat_log .wait { align-self: flex-start; color: var(--dim); font-size: 11px; letter-spacing: .12em; border: 0; padding: 2px 12px; }
+  #chat_in { width: 100%; box-sizing: border-box; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(79,227,208,.28); background: rgba(4,10,12,.72); color: #e6f6f4; font: inherit; font-size: 13px; outline: none; }
+  #chat_in:focus { border-color: rgba(79,227,208,.6); }
+  #chat_in::placeholder { color: var(--dim); }
+  #rec i { width: 8px; height: 8px; border-radius: 50%; background: #ff5a5a; animation: recdot 1.6s ease-in-out infinite; }
+  @keyframes recdot { 50% { opacity: .25; } }
     .tag { border: 1px solid var(--line); color: var(--dim); padding: 2px 8px; font-size: 9px; letter-spacing: .18em; }
   .clock { margin-left: auto; color: var(--dim); text-align: right; letter-spacing: .08em; }
   .clock b { display: block; color: var(--ink); font-size: 18px; font-weight: 500; letter-spacing: .12em; }
@@ -45,10 +62,13 @@
   .reply, .heard { transition: opacity 1.2s; }
   .reply { margin-top: 6px; color: var(--ink); font: 400 19px/1.5 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; min-height: 1.5em; text-shadow: 0 0 22px rgba(3,7,10,.9), 0 0 18px rgba(79,227,208,.3); }
   button, select, input, textarea { font: inherit; color: var(--ink); }
-  .gear { margin-left: 14px; background: rgba(6,14,18,.7); border: 1px solid var(--line); color: var(--cyan); padding: 6px 12px; letter-spacing: .2em; font-size: 10px; cursor: pointer; }
+  .gear { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; background: rgba(6,14,18,.7); border: 1px solid var(--line); border-radius: 8px; color: var(--cyan); cursor: pointer; }
+  .gear svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .gear.on { color: var(--amber); border-color: var(--amber); }
+  #b_quiet .off, #b_quiet.on .bell { display: none; } #b_quiet.on .off { display: inline; }
   .gear:hover, .btn:hover { border-color: var(--cyan); box-shadow: 0 0 14px rgba(79,227,208,.35); }
   .gear:focus-visible, .btn:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 1px solid var(--cyan); outline-offset: 2px; }
-  #drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(400px, 92vw); z-index: 5; padding: 22px; overflow: auto;
+  #drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(400px, 92vw); z-index: 7; display: flex; flex-direction: column; overflow: hidden;
     background: rgba(4,10,13,.94); border-left: 1px solid var(--line); backdrop-filter: blur(12px); transform: translateX(105%); transition: transform .28s ease; }
   #drawer.open { transform: none; }
   #drawer h2 { font-size: 12px; margin-bottom: 18px; }
@@ -63,7 +83,13 @@
   .btn.pri { color: var(--cyan); border-color: var(--cyan); }
   #saved { color: var(--green); min-height: 1.4em; margin-top: 12px; }
   #drawer { width: min(580px, 94vw); }
-  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dhead { flex: 0 0 auto; padding: 16px 22px 14px; border-bottom: 1px solid var(--line); }
+  .dtitle { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; color: var(--cyan); font-size: 11px; letter-spacing: .22em; }
+  .dbody { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 20px 22px; }
+  .dfoot { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 12px 22px; border-top: 1px solid var(--line); background: rgba(4,10,13,.6); }
+  .dfoot #saved { flex: 1 1 auto; margin: 0; min-height: 0; }
+  .dfoot .row { margin: 0; flex: 0 0 auto; } .dfoot .btn { flex: 0 0 auto; padding: 10px 16px; }
   .tab { background: #07131a; border: 1px solid var(--line); color: var(--dim); padding: 7px 10px; font-size: 10px; letter-spacing: .14em; cursor: pointer; }
   .tab.on { color: var(--cyan); border-color: var(--cyan); }
   .pane { display: none; } .pane.on { display: block; }
@@ -95,16 +121,21 @@
 <div class="vig"></div>
 <header>
   <span id="link"></span>
-  <button class="gear" id="b_durum" aria-controls="drawer">DURUM</button>
-  <button class="gear" id="gear" aria-controls="drawer">AYARLAR</button>
+  <button class="gear" id="b_quiet" aria-pressed="false" aria-label="Sessiz mod" title="Sessiz mod: kapalı"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="bell"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></g><g class="off"><path d="M8.5 6.2A6 6 0 0 1 18 11v4.5M6.2 9.6A6 6 0 0 0 6 11v5l-1.5 2H16"/><path d="M10 20a2 2 0 0 0 4 0"/><path d="M4 4l16 16"/></g></svg></button>
+  <button class="gear" id="b_durum" aria-controls="drawer" aria-label="Durum" title="Durum"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg></button>
+  <button class="gear" id="gear" aria-controls="drawer" aria-label="Ayarlar" title="Ayarlar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
 </header>
 <div id="drawer" aria-label="Ayarlar">
+  <div class="dhead">
+  <div class="dtitle"><span id="d_title">AYARLAR</span><button class="gear" id="b_close" aria-label="Kapat" title="Kapat (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="tabs" role="tablist">
     <button class="tab on" data-t="ses">SES</button><button class="tab" data-t="model">MODELLER</button>
     <button class="tab" data-t="limit">KOTA VE LİMİT</button><button class="tab" data-t="erisim">ERİŞİM</button>
     <button class="tab" data-t="hesap">HESAPLAR</button><button class="tab" data-t="cc">CLAUDE CODE</button><button class="tab" data-t="kamera">KAMERA</button><button class="tab" data-t="kanal">KANAL</button>
     <button class="tab" data-t="durum">DURUM</button>
   </div>
+  </div>
+  <div class="dbody" id="dbody">
 
   <div class="pane on" id="p_ses">
     <div class="f sw"><label>SESLİ KONUŞMA</label><button class="btn tog" id="t_voice"></button></div>
@@ -150,7 +181,7 @@
       <small>Dinle: <button class="btn" data-sfx="heard">DUYDUM</button> <button class="btn" data-sfx="work">ÇALIŞIYOR</button> <button class="btn" data-sfx="notice">DUYURU</button> <button class="btn" data-sfx="sleep">PENCERE KAPANDI</button> <button class="btn" data-sfx="error">HATA</button></small></div>
     <div class="f sw"><label>EKRANDA KENDİ SÖZÜMÜ DE GÖSTER</label><button class="btn tog" id="t_heard"></button></div>
     <small class="dim">Kapalıyken ekranda yalnız Jarvis'in cevabı yazar. Ses tanımanın ham metni hatalı olabilir, Jarvis niyeti ayrıca çıkarır.</small>
-    <div class="row"><button class="btn" id="b_test">SESİ DENE</button><button class="btn pri" data-save="voice">KAYDET</button></div>
+    <div class="row act"><button class="btn" id="b_test">SESİ DENE</button><button class="btn pri" data-save="voice">KAYDET</button></div>
   </div>
 
   <div class="pane" id="p_model">
@@ -160,7 +191,7 @@
       <small>Değişince dispatcher yeniden başlatılır.</small></div>
     <div class="f"><label>PROJE ALT OTURUMLARI</label>
       <small>Model her görevde sorulur: haiku (küçük iş), sonnet (sıradan iş), opus (karmaşık), fable (en zor, en pahalı).</small></div>
-    <div class="row"><button class="btn pri" data-save="model">KAYDET</button></div>
+    <div class="row act"><button class="btn pri" data-save="model">KAYDET</button></div>
   </div>
 
   <div class="pane" id="p_limit">
@@ -173,9 +204,13 @@
     <div class="f sw"><label>HAFTA İÇİ SABAH ÖZETİ (<span id="brief_time"></span>)</label><button class="btn tog" id="t_brief"></button></div>
     <div class="f sw"><label>DIŞARIDAYIM MODU</label><button class="btn tog" id="a_enabled"></button></div>
     <small class="dim">Açıkken belirlediğin aralıkla mailleri ve Claude Code oturumlarını kontrol eder, özeti telefonuna yazar. Sesle de açılır: "Jarvis, dışarı çıkıyorum".</small>
+    <div class="f sw" style="margin-top:12px"><label>SESSİZ MOD</label><button class="btn" id="q_toggle" style="flex:0 0 auto;padding:8px 16px">SESSİZ MODU AÇ</button></div>
+    <small class="dim">Açıkken Jarvis hiç ses çıkarmaz: konuşma, efekt ve sesli duyuru yok. Cevaplar ekranda yazı olarak görünür ve altta yazışma alanı açılır. Telefona yalnız acil mesajlar sesli gelir. Sesle: "Jarvis, sessiz moda geç", "Jarvis, sessiz moddan çık".</small>
+    <div class="f sw" style="margin-top:12px"><label>TOPLANTI KAYDI</label><button class="btn" id="m_toggle" style="flex:0 0 auto;padding:8px 16px">KAYDI BAŞLAT</button></div>
+    <small class="dim" id="m_msg">Açıkken konuşmanın iki tarafını sessizce yazıya döker, kulaklık takılıyken de. Kapatınca döküm ve özet telefonuna gelir. Sesle de açılır: "Jarvis, toplantı moduna geç". Kapatmak için: "Jarvis, toplantı bitti".</small>
     <div class="f" style="margin-top:12px"><label for="a_interval_minutes">KONTROL ARALIĞI (DK)</label><input type="number" id="a_interval_minutes" min="15" max="240"></div>
     <div class="f"><label for="a_max_per_day">GÜNLÜK KONTROL SINIRI</label><input type="number" id="a_max_per_day" min="1" max="48"></div>
-    <div class="row"><button class="btn pri" data-save="limit">KAYDET</button></div>
+    <div class="row act"><button class="btn pri" data-save="limit">KAYDET</button></div>
   </div>
 
   <div class="pane" id="p_erisim">
@@ -240,7 +275,7 @@
     <div class="f sw"><label>OTURUMLAR CHROME'U KULLANSIN</label><button class="btn tog" id="c_chrome"></button></div>
     <div class="f sw"><label>OTURUM DURUNCA TELEFONA BİLDİR</label><button class="btn tog" id="c_notify"></button></div>
     <div class="f sw"><label>KENDİ AÇTIĞIM OTURUMLARI DA BİLDİR</label><button class="btn tog" id="c_watch_all"></button></div>
-    <div class="row"><button class="btn pri" data-save="cc">KAYDET</button></div>
+    <div class="row act"><button class="btn pri" data-save="cc">KAYDET</button></div>
     <div class="f" style="margin-top:20px"><label>SON CLAUDE CODE OTURUMLARI</label><div id="cc_list"></div></div>
   </div>
 
@@ -275,7 +310,7 @@
     <div class="f"><label for="e_watch">NÖBET ŞEKLİ</label><select id="e_watch">
       <option value="motion">Kamera hareketi izler (nöbette kamera ışığı yanar)</option>
       <option value="input">Yalnız klavye ya da fareye dokununca bakar (ışık birkaç saniye yanar)</option></select></div>
-    <div class="row"><button class="btn pri" data-save="kamera">KAYDET</button></div>
+    <div class="row act"><button class="btn pri" data-save="kamera">KAYDET</button></div>
     <div class="f" style="margin-top:22px"><label>YÜZÜM <span id="e_status"></span></label>
       <div id="e_step" class="reply" style="text-align:left;font-size:16px;min-height:2.6em"></div>
       <small>Tanıtma yaklaşık yarım dakika sürer. Ekranda kendini görürsün, halka doldukça yönergeye göre başını çevir. Yalnız Mac'in kendi kamerası kullanılır. Görüntü kaydedilmez: yalnız yüzünün sayısal özeti bu Mac'te durur. Yüz tanıma bir nezaket kapısıdır, fotoğrafla kandırılabilir: riskli işler yine telefonuna gelen kodla açılır.</small>
@@ -294,8 +329,8 @@
     <section><h2>DENETİM KAYDI</h2><div class="log" id="audit"></div></section>
   </div>
 
-  <div class="row"><button class="btn" id="b_close">KAPAT</button></div>
-  <div id="saved" role="status"></div>
+  </div>
+  <div class="dfoot"><div id="saved" role="status"></div><div id="foot_acts"></div></div>
 </div>
 <div id="enroll" role="dialog" aria-label="Yüz tanıtma">
   <div class="ring"><img id="en_img" alt=""><svg viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="48.5"/><circle class="fg" id="en_bar" cx="50" cy="50" r="48.5" stroke-dasharray="304.7" stroke-dashoffset="304.7"/></svg></div>
@@ -304,6 +339,8 @@
   <div id="en_hint"></div>
   <button class="btn" id="en_close" style="flex:0 0 auto;padding:10px 26px">KAPAT</button>
 </div>
+<button id="rec" title="Kaydı kapat"><i></i><span id="rec_t"></span></button>
+<div id="chat"><div id="chat_log"></div><input id="chat_in" type="text" maxlength="1200" autocomplete="off" placeholder="Jarvis'e sessizce yaz, Enter ile gönder"></div>
 <div class="voice">
   <div class="heard" id="heard"></div>
   <div class="reply" id="reply"></div>
@@ -381,6 +418,14 @@ async function vtick() {
     if (v.ui) { if (!UIV) UIV = v.ui; else if (v.ui !== UIV && !document.querySelector("#drawer.open")) return location.reload(); }
     V.state = v.state;
     V.target = v.level || 0;
+    document.body.classList.toggle("quiet", !!v.quiet);
+    $("b_quiet").classList.toggle("on", !!v.quiet); $("b_quiet").setAttribute("aria-pressed", v.quiet ? "true" : "false"); $("b_quiet").title = v.quiet ? "Sessiz mod: açık. Kapatmak için bas" : "Sessiz mod: kapalı. Açmak için bas";
+    if (v.quiet) drawChat(v.chat || []);
+    if ($("q_toggle")) { $("q_toggle").textContent = v.quiet ? "SESSİZ MODU KAPAT" : "SESSİZ MODU AÇ"; $("q_toggle").dataset.on = v.quiet ? "1" : ""; }
+    const mt = v.meeting || {};
+    $("rec").classList.toggle("on", !!mt.rec);
+    if (mt.rec) { const s = mt.seconds || 0, p = n => String(n).padStart(2, "0"); $("rec_t").textContent = "KAYIT " + (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + p(Math.floor(s % 3600 / 60)) + ":" + p(s % 60) + (mt.sys ? "" : " · YALNIZ MİKROFON"); }
+    if ($("m_toggle")) { $("m_toggle").textContent = mt.rec ? "KAYDI KAPAT" : "KAYDI BAŞLAT"; $("m_toggle").dataset.on = mt.rec ? "1" : ""; }
     $("heard").textContent = v.show_heard && v.heard ? "“" + v.heard + "”" : "";
     $("reply").textContent = v.reply || "";
     if (v.state === "speaking" || v.state === "thinking" || v.reply !== lastReply) capT = performance.now();
@@ -487,6 +532,13 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === t));
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "p_" + t.dataset.t));
   $("saved").textContent = "";
+  // Sekmenin ana islem dugmeleri (KAYDET, SESI DENE) alt cubukta sabit durur: kaydetmek icin en alta inmek gerekmez.
+  const foot = $("foot_acts"), old = foot.firstElementChild;
+  if (old) $(old.dataset.home).appendChild(old);
+  const act = document.querySelector("#p_" + t.dataset.t + " .row.act");
+  if (act) { act.dataset.home = "p_" + t.dataset.t; foot.appendChild(act); }
+  $("d_title").textContent = t.textContent;
+  $("dbody").scrollTop = 0;
   if (t.dataset.t === "hesap" && !(S.accounts || {}).ts) $("acc_refresh").click();
   if (t.dataset.t === "durum" || t.dataset.t === "cc") tick();
 });
@@ -533,6 +585,34 @@ $("e_enroll").onclick = async () => {
 };
 $("e_forget").onclick = async () => { const r = await post("/api/face", {action: "forget"}); note(r.ok, "Yüz kaydı silindi.", "Silinemedi."); setTimeout(() => loadSettings(true), 1500); };
 $("note_add").onclick = async () => { const r = await post("/api/note", {action: "add", text: $("note_new").value}); note(r.ok, "Hafızaya yazıldı.", "Yazılamadı: çok uzun ya da boş."); if (r.ok) { $("note_new").value = ""; tick(); } };
+let chatSig = "", chatWait = 0;
+function drawChat(rows) {
+  const last = rows[rows.length - 1];
+  if (last && last.who === "jarvis") chatWait = 0;
+  const sig = rows.length + ":" + (last ? last.ts : 0) + ":" + (chatWait ? 1 : 0);
+  if (sig === chatSig) return;
+  chatSig = sig;
+  const log = $("chat_log");
+  log.textContent = "";
+  for (const r of rows) { const d = document.createElement("div"); d.className = r.who === "ben" ? "me" : "jv"; d.textContent = r.text; log.appendChild(d); }
+  if (chatWait) { const d = document.createElement("div"); d.className = "wait"; d.textContent = "YAZIYOR"; log.appendChild(d); }
+  log.scrollTop = log.scrollHeight;
+}
+$("chat_in").addEventListener("keydown", async e => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  const text = $("chat_in").value.trim();
+  if (!text) return;
+  $("chat_in").value = "";
+  chatWait = Date.now();
+  const r = await post("/api/chat", {text});
+  if (!r.ok) { chatWait = 0; $("chat_in").placeholder = r.j.msg || "Gönderilemedi"; }
+  vtick();
+});
+$("q_toggle").onclick = () => post("/api/quiet", {on: !$("q_toggle").dataset.on}).then(vtick);
+$("b_quiet").onclick = () => post("/api/quiet", {on: !$("b_quiet").classList.contains("on")}).then(vtick);
+const meetSet = async on => { const r = await post("/api/meeting", {on}); if ($("m_msg") && r.j.msg) $("m_msg").textContent = r.j.msg; };
+$("m_toggle").onclick = () => meetSet(!$("m_toggle").dataset.on);
+$("rec").onclick = () => meetSet(false);
 $("a_enabled").onclick = () => tog("a_enabled", !$("a_enabled").dataset.on);
 /* İş ve okul hesabından gönderim: hesap adı, adres, sunucu ve parola girilir. */
 const ML = [];   // hazır sunucu ayarı: ["Ad", {via: "smtp", host: "mail.ornek.com", port: 587, hint: "isteğe bağlı not"}]
@@ -596,6 +676,7 @@ for (const k of RANGES) $("s_" + k).oninput = e => $("v_" + k).textContent = e.t
 addEventListener("keydown", e => { if (e.key === "Escape") $("drawer").classList.remove("open"); });
 /* Dogrudan sekme acma: adresin sonuna #tab=kanal yazilirsa ayarlar o sekmede acilir. */
 const TAB = (location.hash.match(/tab=(\w+)/) || [])[1];
+document.querySelector(".tab.on").click();     // acilista etkin sekmenin islem dugmeleri alt cubuga yerlesir
 if (TAB && document.querySelector('.tab[data-t="' + TAB + '"]')) (async () => { document.body.classList.add("ui"); $("drawer").classList.add("open"); await loadSettings(); document.querySelector('.tab[data-t="' + TAB + '"]').click(); })();
 
 /* ---------- canlı gövde: akışkan bir enerji varlığı ----------

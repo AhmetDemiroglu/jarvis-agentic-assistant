@@ -134,6 +134,28 @@ Modeller `~/.jarvis/cache` altına iner. Başka bir yere inmesini istersen `JARV
 Sonra Jarvis penceresinde AYARLAR, SES sekmesinden sesli konuşmayı aç. macOS mikrofon izni sorar (tmux): **İzin Ver**.
 Mac'in başında "Hey Jarvis" de, bip sesinden sonra konuş.
 
+**Toplantı modu.** "Jarvis, toplantı moduna geç" dediğinde (ya da telefondan yazdığında, ya da AYARLAR'daki düğmeyle) konuşmanın iki tarafı
+ayrı ayrı kaydedilir ve yazıya dökülür: senin sesin mikrofondan, karşı tarafın sesi bilgisayarda çalan sesten alınır. Ses, çıkış aygıtına
+gitmeden önce alındığı için kulaklık takılıyken de çalışır. Kayıt sürerken Jarvis konuşmaz. Kapatmak için "Jarvis, toplantı bitti".
+macOS ilk kullanımda "Yalnızca Sistem Sesi Kaydı" izni sorabilir (tmux): **İzin Ver**. İzin yoksa Jarvis bunu söyler ve yalnız senin sesini kaydeder.
+Ses ve döküm yalnız bu Mac'te, `~/.jarvis/meetings` altında durur. Kayıt kapanınca döküm metni özet için Claude'a, özet de mesaj kanalına gider (`config.json` içinde `meeting.summary: false` ile kapanır). Kulağına tuttuğun telefon görüşmesi kaydedilemez: yalnız bu Mac'ten geçen
+görüşmeler (Teams, Meet, Zoom, iPhone yansıtma, FaceTime). Görüşmeyi kaydettiğini karşı tarafa söylemek senin sorumluluğundadır.
+
+Yüz yüze toplantıda (bilgisayardan ses gelmiyorsa) bütün sesler tek mikrofondan gelir. Kayıt kapanınca konuşmacılar ses izinden ayrılır ve
+satırlar "Ben", "Kişi 1", "Kişi 2" diye yazılır. Bu ayrım bu Mac'te çalışır, model çağrısı yapmaz. Jarvis seni iki yoldan tanır: kaydı sesle
+kapattıysan o sözü sen söylemişsindir, sonraki toplantılarda da kayıtlı ses izinle eşleştirir (`~/.jarvis/security/voice.json`, yalnız bu Mac'te).
+Ayrım yapılamazsa satırlar "Konuşma" diye kalır.
+
+Toplantı özetinde yapılacak iş varsa Jarvis bunları numaralı olarak yazar ve hatırlatma kurmayı sorar ("hepsini yarın 10'a kur").
+
+**Sağlık kontrolü.** Jarvis 5 dakikada bir kendi parçalarını sınar (mikrofon, kamera, mesaj kanalı, konuşma tanıma, disk). Model çağırmaz.
+Bir sorun iki kontrolde sürerse bir kez mesaj atar, düzelince bir kez daha haber verir. Elle: `jarvis health`.
+
+**Sessiz mod.** "Jarvis, sessiz moda geç" dediğinde Jarvis hiç ses çıkarmaz: konuşma, efekt, karşılama ve sesli duyuru yok. Dinlemeye devam eder,
+cevapları ekrana yazar. Pencerenin altında bir yazışma alanı açılır. Bu alan yalnız sessiz modda çalışır ve sesli komutla aynı korumadan geçer
+(kamera seni görmüyorsa özel iş yapılmaz, onay kodu buradan verilemez). Telefona giden mesajlardan yalnız acil olanlar (onay kodu, soru soran ya da
+bekleyen oturum, hatırlatma) sesli gelir: diğerleri Telegram'da sessiz gelir, iMessage'da mod kapanana kadar bekler.
+
 Kamera ile tanıma için AYARLAR, KAMERA sekmesinden yüzünü tanıt. Yüz özeti yalnız bu Mac'te, `~/.jarvis/security` altında durur.
 
 ## 7. Ses motoru anahtarı (isteğe bağlı)

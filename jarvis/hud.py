@@ -549,7 +549,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") in ("127.0.0.1:%d" % port, "localhost:%d" % port)
 
     def do_POST(self):  # noqa: N802
-        """Yalniz ses ayarlari ve 'sesi dene'. Komut, onay ve guvenlik ayari buradan verilemez."""
+        """Ayarlar, 'sesi dene', toplanti ve sessiz mod dugmeleri. Onay ve guvenlik ayari buradan verilemez.
+        Komut yalniz sessiz moddaki yazisma alanindan verilebilir (/api/chat) ve sesli komutla ayni korumadan gecer."""
         port = self.server.server_address[1]
         origin = self.headers.get("Origin")
         if not self._local() or self.headers.get("X-Jarvis") != "1" or origin not in (None, "http://127.0.0.1:%d" % port):
@@ -579,6 +580,23 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/channel":
             ok_, msg, extra = channel_action(body)
             return self._send(200 if ok_ else 400, json.dumps(dict(extra, ok=ok_, msg=msg), ensure_ascii=False).encode("utf-8"),
+                              "application/json; charset=utf-8")
+        if self.path == "/api/quiet":
+            from . import quiet
+            msg = quiet.set_on(bool(body.get("on")), by="arayuz")
+            return self._send(200, json.dumps({"ok": True, "msg": msg}, ensure_ascii=False).encode("utf-8"),
+                              "application/json; charset=utf-8")
+        if self.path == "/api/chat":
+            # Yazisma alani yalniz sessiz modda komut kabul eder. Mesaj sesli komutla ayni yoldan gecer: ayni koruma,
+            # ayni kamera kosulu. Onay kodu buradan verilemez: kodlar yalniz mesaj kanalindan okunur.
+            from . import quiet
+            ok_, msg = quiet.chat_push(body.get("text"))
+            return self._send(200 if ok_ else 400, json.dumps({"ok": ok_, "msg": msg}, ensure_ascii=False).encode("utf-8"),
+                              "application/json; charset=utf-8")
+        if self.path == "/api/meeting":
+            from . import meeting
+            msg = meeting.turn_on(by="arayuz") if body.get("on") else meeting.turn_off(by="arayuz")
+            return self._send(200, json.dumps({"ok": True, "msg": msg}, ensure_ascii=False).encode("utf-8"),
                               "application/json; charset=utf-8")
         if self.path == "/api/mail":
             ok_, msg = mail_action(body)
@@ -635,6 +653,18 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(v, dict) or time.time() - float(v.get("ts", 0)) > 4:
                 v = {"state": "off", "level": 0, "heard": (v or {}).get("heard", ""), "reply": (v or {}).get("reply", "")}
             v["show_heard"] = bool(core.config()["voice"].get("show_heard"))
+            try:
+                from . import quiet
+                v["quiet"] = quiet.is_on()
+                v["chat"] = [{"who": r.get("who"), "text": r.get("text"), "ts": r.get("ts")} for r in quiet.chat_rows(30)] if v["quiet"] else []
+            except Exception:  # noqa: BLE001
+                v["quiet"], v["chat"] = False, []
+            try:
+                from . import meeting
+                ms = meeting.status()
+                v["meeting"] = {"rec": ms["rec"], "sys": ms["sys"], "seconds": ms["seconds"]}
+            except Exception:  # noqa: BLE001
+                v["meeting"] = {"rec": False}
             try:  # arayuz dosyasi degistiyse acik pencere kendini yeniler (uygulamayi kapatip acmak gerekmez)
                 v["ui"] = int(os.path.getmtime(os.path.join(core.REPO, "hud", "index.html")))
             except OSError:
@@ -707,6 +737,12 @@ def sender_loop():
                 from . import away
                 if away.due():
                     away.spawn_check()
+            except Exception:  # noqa: BLE001
+                pass
+        if tick % 150 == 40:   # ~5 dakikada bir: parcalar calisiyor mu (yerel, model cagirmaz)
+            try:
+                from . import health
+                health.tick()
             except Exception:  # noqa: BLE001
                 pass
         if tick % 150 == 75:   # ~5 dakikada bir bakar; uretim gunde en fazla bir kez ve yalniz kaynak degistiyse

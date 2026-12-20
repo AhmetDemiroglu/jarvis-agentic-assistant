@@ -568,7 +568,7 @@ def typed_by_owner(task, window=600):
     return False
 
 
-SAFE_BASH_RE = re.compile(r"^(?:jarvis|\S*/bin/jarvis)\s+(?!cc\s+show|session\s+report|mail\s+(?:inbox|read|reply|show|list))")
+SAFE_BASH_RE = re.compile(r"^(?:jarvis|\S*/bin/jarvis)\s+(?!cc\s+show|session\s+report|mail\s+(?:inbox|read|reply|show|list)|meeting\s+show)")
 
 
 def _last_typed(window=600):
@@ -593,7 +593,7 @@ def _proc_start(role):
         return 0.0
 
 
-STRONG_RE = re.compile(r"^Agent (mail-reader|work-mail-reader|browser)|^jarvis mail (inbox|read|reply|show|list)\b|^chrome |^(search_threads|get_thread|get_message)")
+STRONG_RE = re.compile(r"^Agent (mail-reader|work-mail-reader|browser)|^jarvis mail (inbox|read|reply|show|list)\b|^jarvis meeting show\b|^chrome |^(search_threads|get_thread|get_message)")
 
 
 def _audit_since(ts):
@@ -953,8 +953,9 @@ def owner_here():
 
 def announce(text, urgent=False):
     """Sesli duyuru. Yalniz ACIL ise (oturum soru soruyor ya da bir seyi bekliyor) ve kullanici odadaysa soylenir.
-    Siradan 'is bitti' haberi yalniz telefona yazilir: Jarvis her bildirimi sesli okumaz."""
-    if not urgent or not owner_here():
+    Siradan 'is bitti' haberi yalniz telefona yazilir: Jarvis her bildirimi sesli okumaz. Sessiz modda hic soylenmez."""
+    from . import quiet
+    if not urgent or quiet.is_on() or not owner_here():
         return
     try:
         core.append_jsonl(core.p("state", "voice-announce.jsonl"), {"ts": core.now(), "text": " ".join(str(text).split())[:420]})
@@ -1124,7 +1125,7 @@ def _notify_stop(rec, status):
     asks = "SORU:" in msg.upper() or msg.rstrip().endswith("?")
     announce(_spoken(rec.get("resume_title") or _name(rec["task"]), msg), urgent=asks)
     notify.send_to_self("Oturum durdu: %s (%s)\n%s\n\nCevap için bana yaz, ben iletirim. Oturumu Claude uygulamasında da açabilirsin."
-                        % (rec.get("resume_title") or _name(rec["task"]), rec["label"], msg), kind="cc")
+                        % (rec.get("resume_title") or _name(rec["task"]), rec["label"], msg), kind="cc", urgent=asks)
     core.event("cc", "Oturum durdu, kullaniciya bildirildi: %s" % rec["label"], id=rec["id"])
 
 
@@ -1162,7 +1163,7 @@ def watch_tick():
                 text = "Oturum bekliyor: %s (%s)\n%s" % (rec.get("resume_title") or _name(rec["task"]), rec["label"], waiting_reason(rec))
                 if rec.get("quiet"):
                     continue
-                notify.send_to_self(text, kind="cc")
+                notify.send_to_self(text, kind="cc", urgent=True)
                 announce(core.voc() + "%s oturumu bir şeyi bekliyor. Ayrıntıyı telefonuna yazdım." % (rec.get("resume_title") or _name(rec["task"])), urgent=True)
                 core.event("cc", "Oturum bekliyor: %s" % rec["label"], id=rec["id"])
             continue

@@ -905,6 +905,27 @@ class ClaudeCode(Base):
             d, why = self.call("Bash", {"command": c}, role="voice")
             self.assertEqual(d, "deny", c)
 
+    def test_sessiz_mod_komutlari(self):
+        for c in ("jarvis quiet on", "jarvis quiet off", "jarvis quiet status"):
+            self.allow("Bash", {"command": c}, role="voice")
+        for c in ("jarvis quiet", "jarvis quiet on simdi", "jarvis quiet chat"):
+            d, why = self.call("Bash", {"command": c}, role="voice")
+            self.assertEqual(d, "deny", c)
+
+    def test_toplanti_komutlari(self):
+        for c in ("jarvis meeting off", "jarvis meeting status", "jarvis meeting list", "jarvis meeting show son",
+                  "jarvis meeting show son --from 0 --to 15", "jarvis meeting export son"):
+            self.allow("Bash", {"command": c}, role="voice")
+        for c in ("jarvis meeting _finish x", "jarvis meeting show ../../etc", "jarvis meeting off simdi", "jarvis meeting export /tmp/x"):
+            d, why = self.call("Bash", {"command": c}, role="voice")
+            self.assertEqual(d, "deny", c)
+
+    def test_toplanti_kaydi_kullanicinin_istegi_dogrulanmadan_kodsuz_baslamaz(self):
+        # Test ortaminda yuz tanima ve taze soz kaydi yok: istek kullanicidan geldi sayilmaz, kayit kendiliginden baslamaz.
+        d, why = self.call("Bash", {"command": "jarvis meeting on"}, role="voice")
+        self.assertEqual(d, "deny", why)
+        self.assertIn("onay", why.lower())      # reddedilmez: onay kodu istenir
+
     def test_disaridayim_komutlari(self):
         for c in ("jarvis away on", "jarvis away off", "jarvis away status", "jarvis webmail"):
             self.allow("Bash", {"command": c}, role="voice")
