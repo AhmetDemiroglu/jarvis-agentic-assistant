@@ -81,6 +81,7 @@ fputs("step out-format \(outFormat) in-of-out \(engine.outputNode.inputFormat(fo
 // Olcum (20 Aralik): ses isleme acikken cikis dugumunun bicimi bos geliyor ve motor -10875 ile baslamiyor.
 // Karistirici cikisa mikrofonun ornekleme hiziyla (48 kHz), iki kanalla acikca baglaninca basliyor.
 let hw = input.outputFormat(forBus: 0).sampleRate
+// Denendi (21 Aralik): cikis dugumunun bildirdigi 44,1 kHz ile baglaninca motor -10875 ile baslamiyor. Mikrofonun hizi kalir.
 engine.connect(engine.mainMixerNode, to: engine.outputNode, format: AVAudioFormat(standardFormatWithSampleRate: hw > 0 ? hw : 48000, channels: 2)!)
 
 let inFormat = input.outputFormat(forBus: 0)
@@ -95,8 +96,26 @@ if inFormat.channelCount > 1 {
 
 let showLevels = CommandLine.arguments.contains("--levels")
 var levelCount = 0
+// --probe: ses isleme gercekten ses veriyor mu? Mikrofondan 10 parca gelirse 0 ile, 6 saniyede gelmezse 6 ile cikar.
+// Motor "basladi" dese de ses akmayabiliyor (aygit degisiminden sonra goruldu): dinleyici gecmeden once bununla yoklar.
+let probing = CommandLine.arguments.contains("--probe")
+var probeCount = 0
+if probing {
+    DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
+        fputs("probe fail\n", stderr)
+        exit(6)
+    }
+}
 let out = FileHandle.standardOutput
 input.installTap(onBus: 0, bufferSize: 1024, format: CommandLine.arguments.contains("--nil-tap") ? nil : inFormat) { buffer, _ in
+    if probing {
+        probeCount += 1
+        if probeCount >= 10 {
+            fputs("probe ok\n", stderr)
+            exit(0)
+        }
+        return
+    }
     if showLevels, let ch = buffer.floatChannelData {
         levelCount += 1
         if levelCount % 24 == 0 {
@@ -209,5 +228,7 @@ let reader = Thread {
         }
     }
 }
-reader.start()
+if !probing {
+    reader.start()      // yoklamada komut okunmaz: stdin bos oldugu icin hemen cikardi
+}
 RunLoop.main.run()
