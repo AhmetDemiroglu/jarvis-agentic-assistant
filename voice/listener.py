@@ -1674,8 +1674,14 @@ def main():
                         wait["work"] = fx("work") or False
                     if not wait["filler"] and elapsed > float(cfg.get("filler_after", 2.5)):
                         wait["filler"] = True
-                        with AUDIO_LOCK:
-                            quick(FILLERS)
+                        try:
+                            with AUDIO_LOCK:
+                                quick(FILLERS)
+                        except BargeIn as b:
+                            # Hazir cumle calarken kullanici konustu. Akisli cevapta soz kesme bu sirada da aciktir:
+                            # yakalanmazsa dinleyici cokuyordu (21 Aralik 10:36, cikis 1).
+                            if spk is not None:
+                                spk.barge, spk.stop = b.frames, True
 
                 # Isim soylenmeden, yalniz pencere acik diye dinlenen soz baskasina ait olabilir (ev ici konusma, cocuk, TV).
                 hint = "" if named else ("[Isim soylenmedi: sohbet penceresi acik oldugu icin dinlendi. Soz sana soylenmemis "

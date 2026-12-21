@@ -83,7 +83,8 @@ def checks():
         if voice.get("duplex") and alive:
             # Dinleyici gercekte hangi ses yolunda calistigini yazar: yanki giderici dustuyse soz kesme calismaz.
             add("duplex", "Söz kesme", vh.get("duplex", True),
-                "Yankı giderici devrede değil (%s): Jarvis konuşurken araya giremezsin." % ((d.get("why") or "bilinmiyor")[:80]))
+                "Yankı giderici devrede değil (%s): Jarvis konuşurken araya giremezsin, gerisi çalışıyor. "
+                "Yeniden başlatma düzeltmezse macOS ses sistemi takılmıştır: Mac'i yeniden başlat." % ((d.get("why") or "bilinmiyor")[:80]))
     try:
         from . import presence
         if presence.conf()["enabled"] and voice.get("enabled"):
