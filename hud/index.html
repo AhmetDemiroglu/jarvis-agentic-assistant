@@ -65,6 +65,8 @@
   .gear { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; background: rgba(6,14,18,.7); border: 1px solid var(--line); border-radius: 8px; color: var(--cyan); cursor: pointer; }
   .gear svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .gear.on { color: var(--amber); border-color: var(--amber); }
+  #b_meet.on { color: var(--red); border-color: var(--red); }
+  #b_meet.wait { opacity: .5; pointer-events: none; }
   #b_quiet .off, #b_quiet.on .bell { display: none; } #b_quiet.on .off { display: inline; }
   .gear:hover, .btn:hover { border-color: var(--cyan); box-shadow: 0 0 14px rgba(79,227,208,.35); }
   .gear:focus-visible, .btn:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 1px solid var(--cyan); outline-offset: 2px; }
@@ -121,6 +123,7 @@
 <div class="vig"></div>
 <header>
   <span id="link"></span>
+  <button class="gear" id="b_meet" aria-pressed="false" aria-label="Toplantı kaydı" title="Toplantı kaydı: kapalı. Başlatmak için bas"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg></button>
   <button class="gear" id="b_quiet" aria-pressed="false" aria-label="Sessiz mod" title="Sessiz mod: kapalı"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="bell"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></g><g class="off"><path d="M8.5 6.2A6 6 0 0 1 18 11v4.5M6.2 9.6A6 6 0 0 0 6 11v5l-1.5 2H16"/><path d="M10 20a2 2 0 0 0 4 0"/><path d="M4 4l16 16"/></g></svg></button>
   <button class="gear" id="b_durum" aria-controls="drawer" aria-label="Durum" title="Durum"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg></button>
   <button class="gear" id="gear" aria-controls="drawer" aria-label="Ayarlar" title="Ayarlar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
@@ -414,6 +417,7 @@ addEventListener("mousemove", () => { document.body.classList.add("ui"); clearTi
 
 /* ---------- ses durumu ---------- */
 const V = {state: "off", level: 0, target: 0};
+let linkHold = 0;   // ust cubuktaki kisa uyari bu ana kadar silinmez
 let UIV = 0;   // sayfanin yuklendigi arayuz surumu: sunucudaki dosya degisirse pencere kendini yeniler
 const COLOR = {off: [70,110,120], idle: [79,227,208], listening: [130,225,255], thinking: [182,156,255], speaking: [255,190,92]};
 async function vtick() {
@@ -428,6 +432,8 @@ async function vtick() {
     if ($("q_toggle")) { $("q_toggle").textContent = v.quiet ? "SESSİZ MODU KAPAT" : "SESSİZ MODU AÇ"; $("q_toggle").dataset.on = v.quiet ? "1" : ""; }
     const mt = v.meeting || {};
     $("rec").classList.toggle("on", !!mt.rec);
+    $("b_meet").classList.toggle("on", !!mt.rec); $("b_meet").setAttribute("aria-pressed", mt.rec ? "true" : "false");
+    $("b_meet").title = mt.rec ? "Toplantı kaydı: açık. Kapatmak için bas" : "Toplantı kaydı: kapalı. Başlatmak için bas";
     if (mt.rec) { const s = mt.seconds || 0, p = n => String(n).padStart(2, "0"); $("rec_t").textContent = "KAYIT " + (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + p(Math.floor(s % 3600 / 60)) + ":" + p(s % 60) + (mt.sys ? "" : " · YALNIZ MİKROFON"); }
     if ($("m_toggle")) { $("m_toggle").textContent = mt.rec ? "KAYDI KAPAT" : "KAYDI BAŞLAT"; $("m_toggle").dataset.on = mt.rec ? "1" : ""; }
     $("heard").textContent = v.show_heard && v.heard ? "“" + v.heard + "”" : "";
@@ -435,7 +441,7 @@ async function vtick() {
     if (v.state === "speaking" || v.state === "thinking" || v.reply !== lastReply) capT = performance.now();
     lastReply = v.reply;
     $("reply").style.opacity = $("heard").style.opacity = performance.now() - capT > 4500 ? 0 : 1;
-    if ($("link").textContent) $("link").textContent = "";
+    if ($("link").textContent && Date.now() > linkHold) $("link").textContent = "";
   } catch (e) { V.target = 0; V.state = "off"; $("link").textContent = "BAĞLANTI YOK"; document.body.classList.add("ui"); }
 }
 const DEMO = (location.hash.match(/demo=(\w+)/) || [])[1];
@@ -618,6 +624,13 @@ $("b_quiet").onclick = () => post("/api/quiet", {on: !$("b_quiet").classList.con
 const meetSet = async on => { const r = await post("/api/meeting", {on}); if ($("m_msg") && r.j.msg) $("m_msg").textContent = r.j.msg; };
 $("m_toggle").onclick = () => meetSet(!$("m_toggle").dataset.on);
 $("rec").onclick = () => meetSet(false);
+$("b_meet").onclick = async () => {      // tek tus: kaydi baslatir ya da kapatir. Baslamasi birkac saniye surebilir.
+  const b = $("b_meet"); b.classList.add("wait");
+  const r = await post("/api/meeting", {on: !b.classList.contains("on")});
+  b.classList.remove("wait");
+  if (r.j.msg && !/başladı: iki|kapatılıyor/.test(r.j.msg)) { linkHold = Date.now() + 7000; $("link").textContent = r.j.msg.slice(0, 90); }
+  vtick();
+};
 $("a_keep_awake").onclick = () => tog("a_keep_awake", !$("a_keep_awake").dataset.on);
 $("a_enabled").onclick = () => tog("a_enabled", !$("a_enabled").dataset.on);
 /* İş ve okul hesabından gönderim: hesap adı, adres, sunucu ve parola girilir. */
