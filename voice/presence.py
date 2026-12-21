@@ -334,6 +334,7 @@ def main():
     Ekran kilitliyken gelisten sonra yeniden nobete donulur: oda bos kalip biri tekrar girerse yine karsilanir."""
     eye = Eye()
     armed, prev, hits, arm_t, cam_fail = False, None, 0, 0.0, 0.0
+    frame_t, look_t = 0.0, 0.0      # kameranin son kare verdigi an, son "hareketsiz kisi var mi" bakisi
     last_seen, last_greet, logged_cam = time.time(), 0.0, ""
     put_state(enrolled=load_known() is not None, running=core.now())
     log("goz hazir")
@@ -358,6 +359,7 @@ def main():
             if idle >= float(c["idle_minutes"]) * 60 or (lock and idle > 20):
                 armed, prev, hits, arm_t = True, None, 0, time.time() - idle
                 last_seen = time.time()  # nobet baslarken odadaki kisi "yeni gelen" sayilmaz
+                frame_t, look_t = 0.0, time.time()
                 log("goz nobette (%s)" % ("ekran kilitli" if lock else "hareketsizlik"))
             time.sleep(2)
             continue
@@ -384,11 +386,28 @@ def main():
                 elif prev is not None:
                     hits = hits + 1 if motion(prev, f) > 0.02 else 0
                     seen = hits >= 2 and someone(eye, f)
+                if f is not None:
+                    frame_t = time.time()
+                    # Hareketsiz oturan kisi (okuyor, gorusmede) hareket tetiklemez: 15 saniyede bir yuz aranir.
+                    # Yuz varsa kisi oradadir, "yok" sayilmaz ve dokundugunda "hos geldin" denmez.
+                    if not seen and time.time() - look_t > 15:
+                        look_t = time.time()
+                        seen = someone(eye, f)
                 prev = f
         was_absent = time.time() - last_seen >= absence
         if seen:
             last_seen = time.time()
-        arrived = by_input or (seen and was_absent)
+        if by_input and (not was_absent or time.time() - frame_t > 90):
+            # Klavyeye dokunuldu ama ortada yokluk kaniti yok: ya kamera kisiyi son dakikalarda gordu (hic gitmedi),
+            # ya da kamera izleyemiyordu (gorusmede mesgul). Karsilama yapilmaz, nobet sessizce biter.
+            # (21 Aralik: kullanici bilgisayar basindayken "hos geldin, on dakikadir yoktun" dendi.)
+            log("dokunma: yokluk kaniti yok (%s), karsilama yok" % ("kisi goruluyordu" if not was_absent else "kamera izlemiyordu"))
+            eye.close()
+            armed = False
+            last_seen = time.time()
+            nap(eye, 20)
+            continue
+        arrived = was_absent and (by_input or seen)
         if not arrived:
             time.sleep(0.7)
             continue
