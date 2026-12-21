@@ -22,6 +22,8 @@
   #link { color: var(--red); font-size: 10px; letter-spacing: .18em; }
   #rec { display: none; position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 6; align-items: center; gap: 9px; padding: 7px 14px; border: 1px solid rgba(255,90,90,.45); border-radius: 999px; background: rgba(20,6,8,.6); color: #ffb3b3; font-size: 11px; letter-spacing: .16em; cursor: pointer; }
   #rec.on { display: flex; }
+  #rec .trk { font-size: 9px; letter-spacing: .14em; padding: 2px 7px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); color: var(--dim); }
+  #rec .trk.live { color: var(--green); border-color: rgba(126,231,135,.6); }
   #toast { display: none; position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 6; max-width: min(560px, 80vw); padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; background: rgba(4,10,13,.92); color: var(--ink); font-size: 12px; line-height: 1.5; text-align: center; }
   #toast.on { display: block; }
   #chat { display: none; position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); width: min(720px, 86vw); z-index: 5; }
@@ -349,7 +351,7 @@
   <button class="btn" id="en_close" style="flex:0 0 auto;padding:10px 26px">KAPAT</button>
 </div>
 <div id="toast" role="status"></div>
-<button id="rec" title="Kaydı kapat"><i></i><span id="rec_t"></span></button>
+<button id="rec" title="Kaydı kapat"><i></i><span id="rec_t"></span><span class="trk" id="rec_me" title="Senin sesin">BEN</span><span class="trk" id="rec_them" title="Bilgisayarda çalan ses: karşı taraf">KARŞI</span></button>
 <div id="chat"><div id="chat_log"></div><input id="chat_in" type="text" maxlength="1200" autocomplete="off" placeholder="Jarvis'e sessizce yaz, Enter ile gönder"></div>
 <div class="voice">
   <div class="heard" id="heard"></div>
@@ -439,7 +441,11 @@ async function vtick() {
     $("rec").classList.toggle("on", !!mt.rec);
     $("b_meet").classList.toggle("on", !!mt.rec); $("b_meet").setAttribute("aria-pressed", mt.rec ? "true" : "false");
     $("b_meet").title = mt.rec ? "Toplantı kaydı: açık. Kapatmak için bas" : "Toplantı kaydı: kapalı. Başlatmak için bas";
-    if (mt.rec) { const s = mt.seconds || 0, p = n => String(n).padStart(2, "0"); $("rec_t").textContent = "KAYIT " + (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + p(Math.floor(s % 3600 / 60)) + ":" + p(s % 60) + (mt.sys ? "" : " · YALNIZ MİKROFON"); }
+    if (mt.rec) { const s = mt.seconds || 0, p = n => String(n).padStart(2, "0"); $("rec_t").textContent = "KAYIT " + (s >= 3600 ? Math.floor(s / 3600) + ":" : "") + p(Math.floor(s % 3600 / 60)) + ":" + p(s % 60) + (mt.sys ? "" : " · YALNIZ MİKROFON");
+      // Iki izde son 6 saniyede ses duyulduysa yesil: kayit sirasinda iki tarafin da gercekten alindigi buradan gorulur.
+      $("rec_me").classList.toggle("live", mt.mic_ago != null && mt.mic_ago < 6);
+      $("rec_them").classList.toggle("live", mt.sys_ago != null && mt.sys_ago < 6);
+      $("rec_them").style.display = mt.sys ? "" : "none"; }
     if ($("m_toggle")) { $("m_toggle").textContent = mt.rec ? "KAYDI KAPAT" : "KAYDI BAŞLAT"; $("m_toggle").dataset.on = mt.rec ? "1" : ""; }
     $("heard").textContent = v.show_heard && v.heard ? "“" + v.heard + "”" : "";
     $("reply").textContent = v.reply || "";

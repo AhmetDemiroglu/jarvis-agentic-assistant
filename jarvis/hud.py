@@ -668,7 +668,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 from . import meeting
                 ms = meeting.status()
-                v["meeting"] = {"rec": ms["rec"], "sys": ms["sys"], "seconds": ms["seconds"]}
+                v["meeting"] = {"rec": ms["rec"], "sys": ms["sys"], "seconds": ms["seconds"],
+                                "mic_ago": ms.get("mic_ago"), "sys_ago": ms.get("sys_ago")}
             except Exception:  # noqa: BLE001
                 v["meeting"] = {"rec": False}
             try:  # arayuz dosyasi degistiyse acik pencere kendini yeniler (uygulamayi kapatip acmak gerekmez)

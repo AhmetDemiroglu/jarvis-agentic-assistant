@@ -26,6 +26,7 @@ from . import core
 RATE = 16000
 FRAME = 1600                      # 0,1 sn: enerji olcum dilimi
 STATE = core.p("state", "meeting.json")
+LIVE = core.p("state", "meeting-live.json")      # kayit surerken iki izde en son ne zaman ses duyuldu (arayuz gostergesi)
 HELPER = os.path.join(core.REPO, "voice", "bin", "meeting")
 STT_URL = "http://127.0.0.1:7734/inference"
 DEFAULTS = {"language": "tr", "summary": True, "keep_audio": True, "remind_minutes": 30, "auto_stop_silence_minutes": 180}
@@ -159,6 +160,12 @@ def status():
            "title": st.get("title") or "", "seconds": 0}
     if out["rec"] and st.get("started"):
         out["seconds"] = int(core.now() - float(st["started"]))
+        live = core.read_json(LIVE, {}) or {}
+        fresh = core.now() - float(live.get("ts", 0)) < 10
+        # Son kac saniyedir ses duyulmadi (None: bu kayitta hic duyulmadi). Gosterge bundan beslenir.
+        for k in ("mic", "sys"):
+            t = float(live.get(k, 0)) if fresh else 0.0
+            out[k + "_ago"] = round(core.now() - t, 1) if t >= float(st["started"]) else None
     return out
 
 
@@ -628,6 +635,7 @@ class Recorder:
         self.proc, self.part, self.sys_ok, self.sys_seen = None, None, False, 0.0
         self.levels = []                  # (zaman, sistem sesi duzeyi): son 2 dakika
         self.last_line, self.reminded, self.worker = 0.0, 0, None
+        self.mic_heard, self.sys_heard, self.live_t = 0.0, 0.0, 0.0
         self.lock = threading.Lock()
 
     # --- sistem sesi yardimcisi
@@ -667,6 +675,8 @@ class Recorder:
                 self.sys_seen = time.time()
                 self.levels.append((self.sys_seen, float(line.split()[1])))
                 del self.levels[:-120]
+                if self.levels[-1][1] > 0.003:
+                    self.sys_heard = self.sys_seen
             elif line.startswith("err"):
                 self.log("toplanti: %s" % line[:160])
         if proc is self.proc:
@@ -725,6 +735,8 @@ class Recorder:
             self.mic_n = want
         self.mic.write(frame.tobytes())
         self.mic_n += len(frame)
+        if len(frame) and max(int(frame.max()), -int(frame.min())) > 150:      # sessizlik degil: mikrofon izi canli
+            self.mic_heard = time.time()
 
     def sys_active(self, seconds=6.0):
         """Son saniyelerde karsi taraf konusuyor muydu? (Hoparlordeki ses mikrofona komut diye girmesin.)"""
@@ -752,6 +764,9 @@ class Recorder:
         """Saniyede bir: yardimci olduyse yeniden acar, uzun sessizlikte hatirlatir. Donus: 'auto_stop' ya da None."""
         if not self.on:
             return None
+        if time.time() - self.live_t >= 2:       # arayuz: iki izde de ses geliyor mu
+            self.live_t = time.time()
+            core.write_json(LIVE, {"ts": self.live_t, "mic": self.mic_heard, "sys": self.sys_heard})
         if self.proc is None or self.proc.poll() is not None:
             if time.time() - getattr(self, "_respawn", 0) > 5:
                 self._respawn = time.time()

@@ -68,6 +68,7 @@ var calFrames: Double = 0
 var calHost: UInt64 = 0
 var calSample: Double = 0
 var calSeen = 0
+var calDone = false
 let rates: [Double] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000]
 
 // 2. Dokunusu okuyabilmek icin gecici, ozel bir birlesik aygit. Saat, o anki cikis aygitindan gelir.
@@ -102,38 +103,53 @@ var procID: AudioDeviceIOProcID?
 
 st = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, ioQueue) { _, inData, inTime, _, _ in
     let host = inTime.pointee.mHostTime
+    func build(_ rate: Double) -> Bool {
+        var fixed = asbd
+        fixed.mSampleRate = rate
+        guard let f = AVAudioFormat(streamDescription: &fixed), let c = AVAudioConverter(from: f, to: outFmt) else { return false }
+        inFmt = f
+        conv = c
+        return true
+    }
     if conv == nil {
-        // Hiz olcumu. Ilk yarim saniye atlanir (Bluetooth acilirken parcalar duzensiz gelir: sayarak olcum 8.784 verdi,
-        // gercek hiz 16.000'di). Sonraki 1 saniyede aygitin kendi ornek sayaci (mSampleTime) saate bolunur.
-        // Aygitin bildirdigi hiz buna yakinsa o kullanilir, degilse olculen hiz en yakin standart degere yuvarlanir.
-        calSeen += 1
-        let t = Double(host) * Double(tb.numer) / Double(tb.denom) / 1e9
-        if calSeen == 1 { calFrames = t; return }
-        if calHost == 0 {
-            if t - calFrames < 0.5 { return }
-            calHost = host
-            calSample = inTime.pointee.mSampleTime
-            return
-        }
-        let elapsed = Double(host &- calHost) * Double(tb.numer) / Double(tb.denom) / 1e9
-        if elapsed < 1.0 { return }
-        let measured = (inTime.pointee.mSampleTime - calSample) / elapsed
+        // Ilk parcada aygitin bildirdigi hizla hemen baslanir: konusmanin basi kaybolmaz (olcum bitene kadar beklemek
+        // ilk 1,5 saniyeyi yutuyordu, provada "Merhaba, toplantiya" dusmustu). Hiz arkada ayrica olculur.
         var nominal: Float64 = 0
         var nsize = UInt32(MemoryLayout<Float64>.size)
         var naddr = addr(kAudioDevicePropertyNominalSampleRate)
         AudioObjectGetPropertyData(aggID, &naddr, 0, nil, &nsize, &nominal)
-        let snapped = rates.min(by: { abs($0 - measured) < abs($1 - measured) }) ?? asbd.mSampleRate
-        let real = (nominal > 0 && abs(nominal - measured) / nominal < 0.15) ? nominal : snapped
-        var fixed = asbd
-        fixed.mSampleRate = real
-        guard let f = AVAudioFormat(streamDescription: &fixed), let c = AVAudioConverter(from: f, to: outFmt) else {
+        let first = nominal > 0 ? nominal : asbd.mSampleRate
+        guard build(first) else {
             say("err donusturucu kurulamadi")
             exit(5)
         }
-        inFmt = f
-        conv = c
-        say(String(format: "rate %.0f olculen %.0f aygit %.0f dokunus %.0f", real, measured, nominal, asbd.mSampleRate))
-        return
+        say(String(format: "rate %.0f aygit %.0f dokunus %.0f", first, nominal, asbd.mSampleRate))
+    }
+    if !calDone {
+        // Dogrulama: ilk yarim saniye atlanir (Bluetooth acilirken parcalar duzensiz gelir), sonraki 1 saniyede aygitin
+        // ornek sayaci saate bolunur. Kullanilan hizdan %15'ten fazla sapiyorsa donusturucu olculen hizla yeniden kurulur.
+        calSeen += 1
+        let t = Double(host) * Double(tb.numer) / Double(tb.denom) / 1e9
+        if calSeen == 1 {
+            calFrames = t
+        } else if calHost == 0 {
+            if t - calFrames >= 0.5 {
+                calHost = host
+                calSample = inTime.pointee.mSampleTime
+            }
+        } else {
+            let elapsed = Double(host &- calHost) * Double(tb.numer) / Double(tb.denom) / 1e9
+            if elapsed >= 1.0 {
+                calDone = true
+                let measured = (inTime.pointee.mSampleTime - calSample) / elapsed
+                if measured > 0 && abs(measured - inFmt.sampleRate) / inFmt.sampleRate > 0.15 {
+                    let snapped = rates.min(by: { abs($0 - measured) < abs($1 - measured) }) ?? inFmt.sampleRate
+                    if build(snapped) {
+                        say(String(format: "rate %.0f duzeltildi olculen %.0f", snapped, measured))
+                    }
+                }
+            }
+        }
     }
     guard let pcm = AVAudioPCMBuffer(pcmFormat: inFmt, bufferListNoCopy: inData, deallocator: nil), pcm.frameLength > 0 else { return }
     if baseHost == 0 {
