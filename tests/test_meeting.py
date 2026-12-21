@@ -66,6 +66,13 @@ class Intent(unittest.TestCase):
         for t in ("toplantı bitti", "Toplantı modundan çık", "kaydı durdur", "kaydı kapat.", "görüşme bitti", "toplantıyı bitir"):
             self.assertEqual(meeting.voice_intent(t), "off", t)
 
+    def test_adi_yanlis_taninan_kapatma_sozu_de_kabul_edilir(self):
+        for t in ("Jarvis, toplantı bitti.", "Servis toplantıyı bitir.", "Çarvis kaydı kapat", "Hey Jarvis toplantıyı bitir"):
+            self.assertTrue(meeting.off_command(t), t)
+        for t in ("Toplantıyı bitir.", "Servis ekibi toplantıyı bitirince haber versin diye bekliyoruz", "Servis ne zaman gelecek?",
+                  "Yarın toplantı bitti mi diye sor"):
+            self.assertFalse(meeting.off_command(t), t)
+
     def test_baska_soz_mod_degistirmez(self):
         for t in ("yarınki toplantı saat kaçta", "toplantı notlarını göster", "bugün hava nasıl", "", "not al yarın örnek firmayı ara",
                   "dün toplantı bitti mi diye sormuştum ama cevap gelmedi sen bir bak bakalım"):

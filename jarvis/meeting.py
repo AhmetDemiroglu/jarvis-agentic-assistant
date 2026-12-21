@@ -60,6 +60,19 @@ def _plain(text):
     return " ".join(re.sub(r"[^a-z0-9 ]+", " ", t).split())
 
 
+# Konusma tanima "Jarvis" adini bazen baska yazar ("Servis toplantiyi bitir", 21 Aralik: uc kez soylendi, ilk ikisi
+# taninmadi). Kayit sirasinda, yalniz kapatma sozunden olusan kisa bir cumlenin basindaki benzer sozcuk de ad sayilir.
+LOOSE_NAMES = {"servis", "carvis", "cervis", "jervis", "yarvis", "garvis", "sarvis", "charvis", "harvis", "jarvi", "carviz", "jarviz"}
+
+
+def off_command(txt):
+    """Mikrofondan gelen soz kaydi kapatma komutu mu? Ad acikca geciyorsa ya da kisa cumle benzer bir sozcukle basliyorsa."""
+    if NAME_RE.search(txt):
+        return voice_intent(NAME_RE.sub(" ", txt)) == "off"
+    words = _plain(txt).split()
+    return 2 <= len(words) <= 5 and words[0] in LOOSE_NAMES and voice_intent(" ".join(words[1:])) == "off"
+
+
 def voice_intent(query):
     """Kisa bir sozun toplanti modunu acma ya da kapama istegi olup olmadigi. Model cagrilmadan, kodla karar verilir."""
     t = _plain(query)
@@ -492,7 +505,7 @@ def transcribe_pending(mid, final=False, stt_fn=None, budget=25.0):
                     break
                 if not junk(txt):
                     echo = both and is_echo(txt, lines(mid), t0, t1)
-                    cmd = who == "ben" and NAME_RE.search(txt) and voice_intent(NAME_RE.sub(" ", txt)) == "off"
+                    cmd = who == "ben" and off_command(txt)
                     if cmd and not echo:
                         heard_off = True              # kapatma sozu dokume yazilmaz
                         m_ = meta(mid)
@@ -609,7 +622,7 @@ def retranscribe(mid, long_fn=None):
             t0, t1 = r["t"], r["t"] + r["d"]
             if _sys_overlap(mid, t0, t1, en, thr) > 0.3 and is_echo(r["text"], out + [x for x in rows if x.get("who") == "karsi"], t0, t1):
                 continue                                         # hoparlorden mikrofona giren karsi taraf
-            if NAME_RE.search(r["text"]) and voice_intent(NAME_RE.sub(" ", r["text"])) == "off":
+            if off_command(r["text"]):
                 off_at = off_at or [round(t0, 1), round(t1, 1)]   # kapatma sozu dokume yazilmaz
                 continue
         out.append(r)

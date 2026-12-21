@@ -1329,7 +1329,7 @@ def handle_announce():
         publish("thinking", 0.0, force=True, heard="", reply="")
         if not said:
             sfx.play("notice", wait=True)
-        speak(text[:420])
+        say(text[:420])
         said = True
     return said
 
@@ -1361,7 +1361,7 @@ def handle_cmd(brain=None):
         reply = clean_for_speech(brain.ask(prompt) or "")
         if reply:
             log("karsilama: %s" % reply[:160])
-            speak(reply[:400])
+            say(reply[:400])
             return True
         return False
     if cmd.get("test"):
@@ -1411,6 +1411,23 @@ def chat_tick(brain):
     threading.Thread(target=work, daemon=True).start()
 
 
+def say(text):
+    """Kesilebilir konusma: Jarvis kendi baslattigi sozlerde de (kayit onayi, duyuru, karsilama) susturulabilir.
+    Donus: kullanici araya girdiyse onun sozunun ilk kareleri, girmediyse None. (21 Aralik: kayit kapanis onayi
+    kesilemiyordu, o sirada soylenen "tamam dur, dokumu masaustune koy" sozu de dinlenmiyordu.)"""
+    barge_reset()
+    _barge["on"] = True
+    try:
+        speak(text)
+        return None
+    except BargeIn as b:
+        return b.frames
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        _barge["on"] = False
+
+
 def meeting_sync(rec, stream):
     """Toplanti modu istegini uygular (mesaj, arayuz ya da ses). Kayit surerken Jarvis tamamen sessizdir."""
     from jarvis import meeting
@@ -1431,11 +1448,11 @@ def meeting_sync(rec, stream):
             notify.send_to_self("Toplantı kaydını kapattım\nUzun süredir konuşma yoktu. Döküm hazır olunca haber veririm.", kind="meeting")
         elif st.get("off_by") in ("ses", "voice"):      # kapatmayi sesle istedi: kisa sesli onay
             drain(stream)
-            try:
-                speak("Kaydı kapattım, %s. Dökümü hazırlayıp mesaj atacağım." % meeting._dur(dur).replace("dk", "dakika").replace("sa ", "saat ").replace("sn", "saniye"))
-            except Exception:  # noqa: BLE001
-                pass
-            drain(stream)
+            carry = say("Kaydı kapattım, döküm hazırlanıyor.")
+            if not carry:
+                drain(stream)
+            # Onaydan sonra sohbet penceresi acik kalir: "dokumu masaustune koy" demek icin ad gerekmez.
+            return ("open", carry)
         return True
     return False
 
@@ -1811,10 +1828,16 @@ def main():
                     from jarvis import quiet
                     QUIET[0] = quiet.is_on()
                     chat_tick(brain)
-                if not test_wav and meeting_sync(rec, stream):
+                synced = meeting_sync(rec, stream) if not test_wav else False
+                if synced:
                     seg, pre, speech_n, silence_n, wake_peak, awake_until, was_awake = [], [], 0, 0, 0.0, 0.0, False
                     wake.reset()
                     vad.reset_states()
+                    if isinstance(synced, tuple):       # kayit sesle kapatildi: pencere acik, araya giren soz kaybolmaz
+                        awake_until = time.time() + float(cfg.get("followup_seconds", 12))
+                        if synced[1]:
+                            seg, speech_n, t_speech = list(synced[1]), len(synced[1]), time.time()
+                            spec_id, spec_n, spec["res"] = spec_id + 1, 0, None
                 if rec.on or QUIET[0]:
                     if os.path.exists(CMD_FILE):      # toplantida ve sessiz modda karsilama ve deneme sesi calinmaz
                         os.unlink(CMD_FILE)
