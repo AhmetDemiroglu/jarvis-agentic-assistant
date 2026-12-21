@@ -25,7 +25,7 @@ class Health(unittest.TestCase):
 
     def run_with(self, rows):
         with mock.patch.object(self.health, "checks", return_value=rows):
-            return self.health.tick()
+            return self.health.tick(repair=getattr(self, "repair", {}))
 
     def test_sorun_iki_kontrolde_surerse_bir_kez_bildirilir(self):
         bad = [("mic", "Mikrofon", False, "Mikrofon açılamadı."), ("disk", "Önbellek klasörü", True, "")]
@@ -45,6 +45,36 @@ class Health(unittest.TestCase):
         self.assertEqual(self.run_with(good), (0, 1))
         self.assertEqual(self.run_with(good), (0, 0))
         self.assertIn("Düzeldi: Mikrofon", self.sent()[-1])
+
+    def test_once_kendisi_onarir_tutarsa_mesaj_atmaz(self):
+        calls = []
+        self.repair = {"mic": lambda: calls.append(1) or "ses dinleyiciyi yeniden başlattım"}
+        bad, good = [("mic", "Mikrofon", False, "Mikrofon açılamadı.")], [("mic", "Mikrofon", True, "")]
+        self.run_with(bad)
+        self.assertEqual(self.run_with(bad), (0, 0))        # ikinci kontrolde onarim denenir, mesaj yok
+        self.assertEqual(calls, [1])
+        self.assertEqual(self.run_with(good), (0, 0))       # tuttu: kullaniciya yazilmaz
+        self.assertEqual(self.sent(), [])
+
+    def test_onarim_tutmazsa_ne_denedigini_soyleyerek_bir_kez_bildirir(self):
+        calls = []
+        self.repair = {"mic": lambda: calls.append(1) or "ses dinleyiciyi yeniden başlattım"}
+        bad, good = [("mic", "Mikrofon", False, "Mikrofon açılamadı.")], [("mic", "Mikrofon", True, "")]
+        for _ in range(3):
+            self.assertEqual(self.run_with(bad), (0, 0))
+        self.assertEqual(self.run_with(bad), (1, 0))
+        self.assertEqual(self.run_with(bad), (0, 0))
+        self.assertEqual(calls, [1])                        # ayni ariza icin bir kez denenir
+        self.assertIn("Denedim: ses dinleyiciyi yeniden başlattım, düzelmedi.", self.sent()[0])
+        self.assertEqual(self.run_with(good), (0, 1))
+        self.assertIn("bildirmiştim", self.sent()[-1])
+
+    def test_kamera_baska_uygulamadayken_yarim_saat_beklenir(self):
+        self.repair = {}
+        bad = [("camera", "Kamera", False, "Kamera açılamıyor.")]
+        for _ in range(5):
+            self.assertEqual(self.run_with(bad), (0, 0))
+        self.assertEqual(self.run_with(bad), (1, 0))
 
 
 if __name__ == "__main__":

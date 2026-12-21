@@ -78,7 +78,7 @@ Tek komut kaynağı senin etkin mesaj kanalın ve sesindir. Sessiz modda pencere
 - **Güvenlik dosyaları kilitli.** Repo, `~/.jarvis`, `~/.claude` ve LaunchAgent dosyaları hiçbir rolde yazılamaz.
 - **Denetim kaydı.** Her araç çağrısı `~/.jarvis/logs/audit.jsonl` dosyasına yazılır.
 
-Bu kurallar 191 testle sınanır (LLM gerektirmez, yaklaşık 50 saniye):
+Bu kurallar 198 testle sınanır (LLM gerektirmez, yaklaşık 50 saniye):
 
 ```bash
 jarvis test

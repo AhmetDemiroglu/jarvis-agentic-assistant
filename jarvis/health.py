@@ -80,8 +80,10 @@ def checks():
         add("meeting", "Toplantı kaydı yardımcısı", os.path.exists(os.path.join(core.REPO, "voice", "bin", "meeting")),
             "Derlenmemiş: voice/build-meeting.sh")
         d = core.read_json(core.p("state", "duplex-failed.json"), {}) or {}
-        if voice.get("duplex"):
-            add("duplex", "Söz kesme", core.now() - float(d.get("ts", 0)) > 900, "Yankı giderici açılamadı: %s" % (d.get("why") or "")[:120])
+        if voice.get("duplex") and alive:
+            # Dinleyici gercekte hangi ses yolunda calistigini yazar: yanki giderici dustuyse soz kesme calismaz.
+            add("duplex", "Söz kesme", vh.get("duplex", True),
+                "Yankı giderici devrede değil (%s): Jarvis konuşurken araya giremezsin." % ((d.get("why") or "bilinmiyor")[:80]))
     try:
         from . import presence
         if presence.conf()["enabled"] and voice.get("enabled"):
@@ -102,23 +104,98 @@ def text():
     return head + "".join("\n- %s: %s" % (r[1], "tamam" if r[2] else r[3]) for r in rows)
 
 
-def tick():
-    """Arka plan dongusu cagirir. Yeni ve kalici sorunu bir kez, duzelmeyi bir kez bildirir."""
+# ----------------------------------------------------------------- kendi kendini onarma
+
+def _busy():
+    """Dinleyiciyi su an yeniden baslatmak kullaniciyi keser mi? (toplanti kaydi, suren konusma)"""
+    try:
+        from . import meeting
+        if meeting.is_on():
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    v = core.read_json(core.p("state", "voice.json"), {}) or {}
+    return v.get("state") in ("listening", "thinking", "speaking") and time.time() - float(v.get("ts", 0)) < 5
+
+
+def _kill(pattern):
+    import subprocess
+    r = subprocess.run(["/usr/bin/pkill", "-f", pattern], capture_output=True)
+    return r.returncode == 0
+
+
+def restart_listener():
+    """Ses dinleyiciyi kapatir: gozetmen 15 saniyede yeniden baslatir. Mikrofon, tanima sunucusu ve yanki giderici yeniden acilir."""
+    if _busy():
+        return None
+    try:
+        os.unlink(core.p("state", "duplex-failed.json"))     # yanki giderici bir sonraki acilista yeniden denensin
+    except OSError:
+        pass
+    return "ses dinleyiciyi yeniden başlattım" if _kill("voice/listener.py") else None
+
+
+def restart_camera():
+    """Kamera surecini kapatir: dinleyici 30 saniye icinde yenisini acar."""
+    return "kamera sürecini yeniden başlattım" if _kill("voice/presence.py") else None
+
+
+def restart_dispatcher():
+    try:
+        os.kill(int(open(core.p("state", "dispatcher.pid")).read().strip()), 15)
+        return "mesaj dinleyiciyi yeniden başlattım"
+    except (OSError, ValueError):
+        return None        # surec zaten yok: gozetmen kendisi baslatir
+
+
+def reset_awake():
+    from . import absence
+    absence._keeper["proc"] = None
+    return "uyku engelini yeniden kurdum" if absence.keep_awake() else None
+
+
+REPAIR = {"listener": restart_listener, "mic": restart_listener, "stt": restart_listener, "duplex": restart_listener,
+          "camera": restart_camera, "awake": reset_awake}
+REPAIR_MAX = 4          # gunde anahtar basina en fazla bu kadar onarim denemesi: bozuk parca surekli yeniden baslatilmaz
+WAIT = {"camera": 6}    # kamera baska uygulamadayken (goruntulu gorusme) acilamaz: ariza degil, 30 dk beklenir
+
+
+def tick(repair=None):
+    """Arka plan dongusu cagirir. Sorun iki kontrolde surerse once kendisi onarmayi dener (varsa). Onarim tutarsa
+    kullaniciya yazilmaz, yalniz olay kaydina gecer. Tutmazsa ne denedigini soyleyerek bir kez bildirir, duzelince
+    hangi uyarinin kapandigini soyler. Her sey yolundayken mesaj gelmez."""
+    repair = REPAIR if repair is None else repair
     st = core.read_json(STATE, {}) or {}
-    fails, told = st.get("fails") or {}, st.get("told") or {}
+    fails, told, tried = st.get("fails") or {}, st.get("told") or {}, st.get("tried") or {}
+    day = st.get("day") if (st.get("day") or {}).get("date") == core.today() else {"date": core.today()}
     rows = checks()
     new, fixed = [], []
     for key, name, ok, fix in rows:
         if ok:
             fails.pop(key, None)
-            if told.pop(key, None):
-                fixed.append(name)
+            did = tried.pop(key, None)
+            was = told.pop(key, None)
+            if was:
+                fixed.append("%s (%s'de bildirmiştim%s)" % (name, time.strftime("%H:%M", time.localtime(float(was))),
+                                                           ", " + did + " ve geçti" if did else ", kendiliğinden geçti"))
+            elif did:
+                core.event("health", "Kendim duzelttim: %s (%s)" % (name, did))
             continue
-        fails[key] = int(fails.get(key, 0)) + 1
-        if fails[key] >= 2 and key not in told:
+        fails[key] = n = int(fails.get(key, 0)) + 1
+        first = max(2, int(WAIT.get(key, 2)))
+        if n >= first and key not in tried and key not in told and key in repair and int(day.get(key, 0)) < REPAIR_MAX:
+            try:
+                did = repair[key]()
+            except Exception:  # noqa: BLE001
+                did = None
+            if did:
+                tried[key], day[key] = did, int(day.get(key, 0)) + 1
+                fails[key] = first        # onarimdan sonra iki kontrol daha beklenir
+                continue
+        if key not in told and n >= first + (2 if key in tried else 0):
             told[key] = core.now()
-            new.append("- **%s:** %s" % (name, fix))
-    core.write_json(STATE, {"ts": core.now(), "fails": fails, "told": told,
+            new.append("- **%s:** %s%s" % (name, fix, (" Denedim: %s, düzelmedi." % tried[key]) if key in tried else ""))
+    core.write_json(STATE, {"ts": core.now(), "fails": fails, "told": told, "tried": tried, "day": day,
                             "rows": [{"name": r[1], "ok": r[2], "fix": r[3]} for r in rows]})
     from . import notify
     if new:

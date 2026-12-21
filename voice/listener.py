@@ -1465,7 +1465,7 @@ def open_mic():
             DUX = Duplex()
             _barge["vad"] = VAD()
             done.set()
-            core.write_json(HEALTH, {"ok": True, "ts": core.now()})
+            core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": True})
             log("cift yonlu ses acik: yanki giderici devrede, soz kesme calisir")
             return DUX
         except Exception as e:  # noqa: BLE001
@@ -1479,7 +1479,7 @@ def open_mic():
         fail("mikrofon acilamadi (%s)" % (str(e).strip().splitlines()[0][:120] or type(e).__name__))
         raise SystemExit(1)
     done.set()
-    core.write_json(HEALTH, {"ok": True, "ts": core.now()})
+    core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": False})
     return stream
 
 

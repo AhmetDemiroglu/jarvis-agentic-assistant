@@ -337,7 +337,14 @@ def main():
     last_seen, last_greet, logged_cam = time.time(), 0.0, ""
     put_state(enrolled=load_known() is not None, running=core.now())
     log("goz hazir")
+    parent = os.getppid()
     while True:
+        if os.getppid() != parent:
+            # Dinleyici kapandi: bu surec sahipsiz kalmasin. Kalirsa yenisiyle ayni kamerayi paylasmaya calisir
+            # (21 Aralik: uc surec birden calisiyordu, kamera acilamadi ve karsilama uc kez yazildi).
+            eye.close()
+            log("goz kapaniyor: dinleyici kapandi")
+            return
         c = presence.conf()
         handle_cmd(eye)
         if not c["enabled"]:
