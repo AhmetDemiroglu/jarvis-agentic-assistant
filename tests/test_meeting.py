@@ -239,6 +239,12 @@ class SecondPass(unittest.TestCase):
                          [("ben", "Kusura bakmayın, hat koptu."), ("ben", "Tamam, dinliyorum."), ("karsi", "Örnek sipariş cuma teslim edilecek.")])
         self.assertTrue(os.path.exists(os.path.join(meeting.root(), "p1", "transcript.canli.jsonl")))
 
+    def test_kelime_ortasindan_bolunen_parcalar_cumleye_birlesir(self):
+        segs = [(0.0, 2.0, " Dün nasıl beraber uyuduk üç"), (2.0, 3.0, "ümüz?"), (3.1, 4.0, " Değil mi?"), (4.2, 5.0, " Çek"),
+                (5.0, 5.6, "iyorum."), (9.0, 10.0, " Tamam")]
+        self.assertEqual(meeting.sentences(segs), [(0.0, 3.0, "Dün nasıl beraber uyuduk üçümüz?"), (3.1, 4.0, "Değil mi?"),
+                                                   (4.2, 5.6, "Çekiyorum."), (9.0, 10.0, "Tamam")])
+
     def test_ikinci_gecis_basarisizsa_canli_dokum_kalir(self):
         before = meeting.text("p1")
         self.assertEqual(meeting.retranscribe("p1", long_fn=lambda a, lang, prompt: None), -1)

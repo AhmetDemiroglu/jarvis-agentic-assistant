@@ -529,11 +529,32 @@ def stt_long(a, lang="tr", prompt="", url=STT_URL):
             cmd += ["--form-string", "prompt=" + prompt[-400:]]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=620)
         segs = json.loads(r.stdout).get("segments") or []
-        return [(float(s.get("start", 0)), float(s.get("end", 0)), " ".join(str(s.get("text", "")).split())) for s in segs]
+        return [(float(s.get("start", 0)), float(s.get("end", 0)), str(s.get("text", ""))) for s in segs]
     except Exception:  # noqa: BLE001
         return None
     finally:
         os.unlink(path)
+
+
+def sentences(segs, gap=0.8, longest=25.0):
+    """Tanima parcalarini cumlelere birlestirir. Tanima sunucusu metni sabit uzunlukta boler, kelimenin ortasindan bile
+    ("uc" + "umuz", "Cek" + "iyorum"): parca boslukla baslamiyorsa onceki kelimenin devamidir. Cumle, noktalama ile ya da
+    0,8 saniyelik aradan sonra biter."""
+    out = []
+    for s, e, raw in segs:
+        text = " ".join(raw.split())
+        if not text:
+            continue
+        glued = not raw[:1].isspace() and bool(out)
+        last = out[-1] if out else None
+        if last and not last[3] and s - last[1] < gap and e - last[0] < longest:
+            last[2] += ("" if glued else " ") + text
+            last[1] = e
+        else:
+            out.append([s, e, text, False])
+            last = out[-1]
+        last[3] = bool(re.search(r"[.!?…][\"')\]]?$", last[2]))
+    return [(s, e, t) for s, e, t, _ in out]
 
 
 def retranscribe(mid, long_fn=None):
@@ -563,7 +584,7 @@ def retranscribe(mid, long_fn=None):
                 segs = long_fn(a, c["language"], (str(c.get("prompt") or "") + " " + ctx).strip())
                 if segs is None:
                     return -1
-                for s, e, txt in segs:
+                for s, e, txt in sentences(segs):
                     span = en[int(s * 10):int(e * 10) + 1]
                     if junk(txt) or _active(span, thr) < 3:      # sessiz yerde uretilen metin uydurmadir
                         continue
