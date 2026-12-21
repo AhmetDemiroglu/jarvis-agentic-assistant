@@ -204,6 +204,10 @@
     <div class="f sw"><label>HAFTA İÇİ SABAH ÖZETİ (<span id="brief_time"></span>)</label><button class="btn tog" id="t_brief"></button></div>
     <div class="f sw"><label>DIŞARIDAYIM MODU</label><button class="btn tog" id="a_enabled"></button></div>
     <small class="dim">Açıkken belirlediğin aralıkla mailleri ve Claude Code oturumlarını kontrol eder, özeti telefonuna yazar. Sesle de açılır: "Jarvis, dışarı çıkıyorum".</small>
+    <div class="f"><label for="a_idle_notice_minutes">UZUN YOKLUK BİLDİRİMİ (DK, 0: KAPALI)</label><input type="number" id="a_idle_notice_minutes" min="0" max="720"></div>
+    <small class="dim">Dışarıdayım modu kapalıyken bu kadar dakika klavyeye ve fareye dokunulmazsa bir kez mesaj atar, iş kutularına bakar. Kamera açılmaz, model çağrılmaz. Video ya da görüntülü görüşme açıkken, toplantı kaydında ve gece (23 ile 08 arası) yazmaz.</small>
+    <div class="f sw" style="margin-top:12px"><label>JARVIS ÇALIŞIRKEN MAC UYUMASIN</label><button class="btn tog" id="a_keep_awake"></button></div>
+    <small class="dim">Açıkken Mac kendiliğinden uyumaz, ekran yine kapanır. Kapağı kapatınca ya da elle uyutunca uyur. Pilde de açık kalır: pil daha çabuk biter.</small>
     <div class="f sw" style="margin-top:12px"><label>SESSİZ MOD</label><button class="btn" id="q_toggle" style="flex:0 0 auto;padding:8px 16px">SESSİZ MODU AÇ</button></div>
     <small class="dim">Açıkken Jarvis hiç ses çıkarmaz: konuşma, efekt ve sesli duyuru yok. Cevaplar ekranda yazı olarak görünür ve altta yazışma alanı açılır. Telefona yalnız acil mesajlar sesli gelir. Sesle: "Jarvis, sessiz moda geç", "Jarvis, sessiz moddan çık".</small>
     <div class="f sw" style="margin-top:12px"><label>TOPLANTI KAYDI</label><button class="btn" id="m_toggle" style="flex:0 0 auto;padding:8px 16px">KAYDI BAŞLAT</button></div>
@@ -508,6 +512,7 @@ async function loadSettings(keepProject) {
   for (const k of EYE_TOGS) tog("e_" + k, !!S.presence[k]);
   $("e_idle_minutes").value = S.presence.idle_minutes; $("e_watch").value = S.presence.watch; drawEye();
   tog("a_enabled", !!S.away.enabled); $("a_interval_minutes").value = S.away.interval_minutes; $("a_max_per_day").value = S.away.max_per_day;
+  $("a_idle_notice_minutes").value = S.away.idle_notice_minutes; tog("a_keep_awake", !!S.away.keep_awake);
   drawMail();
   $("wm_rows").value = S.webmail.map(r => r.name + " | " + r.url).join("\n");
   $("brief_time").textContent = String(S.brief.hour).padStart(2, "0") + ":" + String(S.brief.minute).padStart(2, "0");
@@ -520,7 +525,7 @@ async function saveSection(kind) {
   if (kind === "model") body = {voice: {model: $("s_model").value}, top: {dispatcher_model: $("s_dispatcher_model").value}};
   if (kind === "kamera") { const p = {idle_minutes: parseInt($("e_idle_minutes").value, 10), watch: $("e_watch").value}; for (const k of EYE_TOGS) p[k] = !!$("e_" + k).dataset.on; body = {presence: p}; }
   if (kind === "cc") { const c = {default_model: $("c_default_model").value, default_mode: $("c_default_mode").value, approval: $("c_approval").value, daily_limit: parseInt($("c_daily_limit").value, 10)}; for (const k of CC_TOGS) c[k] = !!$("c_" + k).dataset.on; body = {cc: c}; }
-  if (kind === "limit") { const t = {}; for (const k of LIMIT_KEYS) t[k] = parseInt($("s_" + k).value, 10); body = {top: t, away: {enabled: !!$("a_enabled").dataset.on, interval_minutes: parseInt($("a_interval_minutes").value, 10), max_per_day: parseInt($("a_max_per_day").value, 10)}}; }
+  if (kind === "limit") { const t = {}; for (const k of LIMIT_KEYS) t[k] = parseInt($("s_" + k).value, 10); body = {top: t, away: {enabled: !!$("a_enabled").dataset.on, interval_minutes: parseInt($("a_interval_minutes").value, 10), max_per_day: parseInt($("a_max_per_day").value, 10), idle_notice_minutes: parseInt($("a_idle_notice_minutes").value, 10), keep_awake: !!$("a_keep_awake").dataset.on}}; }
   const changedDispatcher = kind === "model" && S.top.dispatcher_model !== $("s_dispatcher_model").value;
   const r = await post("/api/settings", body);
   if (r.ok && changedDispatcher) await post("/api/restart-dispatcher", {});
@@ -613,6 +618,7 @@ $("b_quiet").onclick = () => post("/api/quiet", {on: !$("b_quiet").classList.con
 const meetSet = async on => { const r = await post("/api/meeting", {on}); if ($("m_msg") && r.j.msg) $("m_msg").textContent = r.j.msg; };
 $("m_toggle").onclick = () => meetSet(!$("m_toggle").dataset.on);
 $("rec").onclick = () => meetSet(false);
+$("a_keep_awake").onclick = () => tog("a_keep_awake", !$("a_keep_awake").dataset.on);
 $("a_enabled").onclick = () => tog("a_enabled", !$("a_enabled").dataset.on);
 /* İş ve okul hesabından gönderim: hesap adı, adres, sunucu ve parola girilir. */
 const ML = [];   // hazır sunucu ayarı: ["Ad", {via: "smtp", host: "mail.ornek.com", port: 587, hint: "isteğe bağlı not"}]

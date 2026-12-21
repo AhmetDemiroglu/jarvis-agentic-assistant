@@ -52,6 +52,12 @@ def checks():
         add("space", "Boş alan", free > 3, "İç diskte %.1f GB kaldı: toplantı kayıtları yazılamayabilir." % free)
     except OSError:
         pass
+    try:
+        from . import absence
+        if absence.conf()["keep_awake"]:
+            add("awake", "Uyku engeli", absence.awake_held(), "Tutulmuyor: Mac boşta kalınca uyuyabilir. `jarvis restart`.")
+    except Exception:  # noqa: BLE001
+        pass
     add("dispatcher", "Mesaj dinleyici", _pid_alive(core.p("state", "dispatcher.pid")),
         "Çalışmıyor: gözetmen yeniden başlatmalı. Olmazsa `jarvis restart`.")
     q = _age(core.p("state", "send-queue.jsonl"))

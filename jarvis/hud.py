@@ -137,6 +137,8 @@ AWAY = {
     "enabled": lambda v: isinstance(v, bool),
     "interval_minutes": lambda v: _int(v, 15, 240),
     "max_per_day": lambda v: _int(v, 1, 48),
+    "idle_notice_minutes": lambda v: _int(v, 0, 0) or _int(v, 30, 720),
+    "keep_awake": lambda v: isinstance(v, bool),
 }
 
 
@@ -721,6 +723,18 @@ def sender_loop():
             notify.drain_queue()
         except Exception:  # noqa: BLE001
             pass
+        if tick % 15 == 0:     # ~30 sn: uyku engeli canli mi (Jarvis calisirken Mac kendiliginden uyumaz)
+            try:
+                from . import absence
+                absence.keep_awake()
+            except Exception:  # noqa: BLE001
+                pass
+        if tick % 30 == 20:    # ~1 dk: uzun yokluk (kamerasiz, modelsiz)
+            try:
+                from . import absence
+                absence.tick()
+            except Exception:  # noqa: BLE001
+                pass
         tick += 1
         if tick % 3 == 0:
             try:

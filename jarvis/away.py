@@ -8,7 +8,8 @@ import sys
 
 from . import core
 
-DEFAULTS = {"enabled": False, "interval_minutes": 60, "max_per_day": 16}
+DEFAULTS = {"enabled": False, "interval_minutes": 60, "max_per_day": 16,
+            "idle_notice_minutes": 120, "keep_awake": True}     # uzun yokluk bildirimi (0: kapali), uyanik tutma: jarvis/absence.py
 DEFAULT_WEBMAIL = [{"name": "Outlook is maili", "url": "https://outlook.office.com/mail/"}]
 URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(/[^\s#]{0,200})?$")
 

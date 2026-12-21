@@ -110,13 +110,22 @@ Bu noktada telefonundan kendine `durum` yazabilirsin.
 
 ## 5. Uyku ayarı (isteğe bağlı, sudo ister)
 
-Dispatcher çalışırken `caffeinate` uykuyu zaten engeller. Prizdeyken sistemin hiç uyumamasını istersen:
+Jarvis çalışırken Mac kendiliğinden uyumaz (`caffeinate`, Jarvis'in kendi sürecine bağlı). Ekran yine kapanır. Ayar: AYARLAR, KOTA VE LİMİT,
+"Jarvis çalışırken Mac uyumasın". `jarvis stop` ile engel de kalkar. macOS'un sınırları:
+
+- **Kapak kapalı:** Mac uyur. Harici ekran, güç ve klavye bağlıysa (kapalı kapak modu) uyumaz.
+- **Elle uyutma ve pil:** "Uyku" menüsü ya da güç düğmesi her zaman uyutur. Pil kritik seviyeye inince macOS uyur.
+- **Uykudan uzaktan uyandırma yok:** Mac uyurken Telegram mesajı ona ulaşmaz. Ağdan uyandırma yalnız aynı ağdaki bir cihazdan çalışır.
+
+Prizdeyken ekranın da kapanmasını istersen (enerji tasarrufu, Jarvis'i etkilemez):
 
 ```bash
-sudo pmset -c sleep 0
+sudo pmset -c displaysleep 15
 ```
 
-Geri almak için: `sudo pmset -c sleep 1`.
+**Uzun yokluk bildirimi.** Dışarıdayım modu kapalıyken 2 saat (ayarlanır) klavyeye ve fareye dokunulmazsa Jarvis bir kez mesaj atar ve iş
+kutularına bakar. Kamera açılmaz, model çağrılmaz. Video ya da görüntülü görüşme açıkken, toplantı kaydında, kamera seni gördüyse ve gece
+(23 ile 08 arası) yazmaz.
 
 ## 6. Ses ve kamera (isteğe bağlı, ~10 dk, yaklaşık 1,7 GB indirme)
 

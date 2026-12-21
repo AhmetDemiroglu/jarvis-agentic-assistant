@@ -32,6 +32,7 @@
 | "bunu unutma: toplantıları öğleden sonraya koy" | Kalıcı hafızaya yazar |
 | "hava nasıl", "Mac durumu", "sesi kıs" | Oturum açmadan, anında cevaplar |
 | "dışarı çıkıyorum" | Saatlik mail ve oturum özetini telefona yollar |
+| uzun süre yoksun | Dışarıdayım modu kapalıyken de bir kez haber verir, iş kutularına bakar (kamerasız, modelsiz) |
 | "sessiz moda geç" | Hiç ses çıkarmaz. Cevaplar ekranda yazı olur, altta yazışma alanı açılır, telefona yalnız acil mesaj sesli gelir |
 | "toplantı moduna geç" ... "toplantı bitti" | Görüşmenin iki tarafını sessizce yazıya döker (kulaklık takılıyken de). Kapanınca dökümü ve özeti telefona yollar |
 | odaya girersin | Kamera seni tanır ve karşılar. Tanımadığı kişiye özel işler kapalıdır |
