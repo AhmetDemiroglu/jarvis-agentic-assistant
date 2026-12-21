@@ -13,10 +13,37 @@
 //
 // Derleme: voice/build-duplex.sh
 import AVFoundation
+import CoreAudio
 import Foundation
 
 setvbuf(stderr, nil, _IOLBF, 0)
 signal(SIGPIPE, SIG_IGN)
+
+// --watch: ses calmaz ve dinlemez. Varsayilan giris ya da cikis aygiti degisince (kulaklik takildi, hoparlor secildi)
+// stdout'a "dev <giris> <cikis>" yazar. Dinleyici bunu gorunce mikrofonu ve yanki gidericiyi yeni aygitla yeniden acar.
+if CommandLine.arguments.contains("--watch") {
+    func current(_ sel: AudioObjectPropertySelector) -> AudioObjectID {
+        var id = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &id)
+        return id
+    }
+    func report() {
+        print("dev \(current(kAudioHardwarePropertyDefaultInputDevice)) \(current(kAudioHardwarePropertyDefaultOutputDevice))")
+        fflush(stdout)
+    }
+    for sel in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
+        var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { _, _ in report() }
+    }
+    report()
+    DispatchQueue.global().async {       // ust surec kapaninca (stdin biter) bu da kapanir
+        while FileHandle.standardInput.availableData.count > 0 {}
+        exit(0)
+    }
+    RunLoop.main.run()
+}
 
 let engine = AVAudioEngine()
 let player = AVAudioPlayerNode()

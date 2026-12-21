@@ -84,7 +84,7 @@ def checks():
             # Dinleyici gercekte hangi ses yolunda calistigini yazar: yanki giderici dustuyse soz kesme calismaz.
             add("duplex", "Söz kesme", vh.get("duplex", True),
                 "Yankı giderici devrede değil (%s): Jarvis konuşurken araya giremezsin, gerisi çalışıyor. "
-                "Yeniden başlatma düzeltmezse macOS ses sistemi takılmıştır: Mac'i yeniden başlat." % ((d.get("why") or "bilinmiyor")[:80]))
+                "Jarvis 30 dakikada bir ve ses aygıtı değişince yeniden dener. Sürerse Mac'i yeniden başlat." % ((d.get("why") or "bilinmiyor")[:80]))
     try:
         from . import presence
         if presence.conf()["enabled"] and voice.get("enabled"):
@@ -155,10 +155,11 @@ def reset_awake():
     return "uyku engelini yeniden kurdum" if absence.keep_awake() else None
 
 
-REPAIR = {"listener": restart_listener, "mic": restart_listener, "stt": restart_listener, "duplex": restart_listener,
+# Soz kesme (yanki giderici) burada onarilmaz: dinleyici onu kendisi yeniden dener (aygit degisince ve 30 dakikada bir).
+REPAIR = {"listener": restart_listener, "mic": restart_listener, "stt": restart_listener,
           "camera": restart_camera, "awake": reset_awake}
 REPAIR_MAX = 4          # gunde anahtar basina en fazla bu kadar onarim denemesi: bozuk parca surekli yeniden baslatilmaz
-WAIT = {"camera": 6}    # kamera baska uygulamadayken (goruntulu gorusme) acilamaz: ariza degil, 30 dk beklenir
+WAIT = {"camera": 6, "duplex": 8}    # kamera baska uygulamadayken acilamaz, yanki giderici bir kez yeniden denenir: ariza sayilmadan once beklenir
 
 
 def tick(repair=None):

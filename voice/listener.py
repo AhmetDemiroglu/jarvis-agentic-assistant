@@ -441,6 +441,10 @@ class BargeIn(BaseException):
         self.frames = frames
 
 
+class DuplexDown(Exception):
+    """Yanki giderici yardimci ses vermiyor: mikrofon duz yola gecer, surec kapanmaz."""
+
+
 class Duplex:
     """voice/duplex.swift yardimcisi: mikrofonu 16 kHz verir, gonderilen 24 kHz sesi calar ve caldigini mikrofondan siler
     (macOS ses isleme katmani). Olcum (20 Aralik): hoparlorden calan konusma mikrofonda 0,030'dan 0,00014'e iniyor."""
@@ -490,13 +494,11 @@ class Duplex:
 
     def read16(self):
         try:
-            frame = self.q.get(timeout=6)
+            frame = self.q.get(timeout=3)
         except queue.Empty:
             frame = None
-        if frame is None:      # yardimci oldu ya da sustu: bir sure eski ses yoluna donulur, gozetmen yeniden baslatir
-            core.write_json(DUPLEX_FAIL, {"ts": core.now(), "why": self.err or "ses gelmiyor"})
-            log("cift yonlu ses durdu (%s): eski ses yoluna donuluyor" % (self.err or "ses gelmiyor"))
-            raise SystemExit(1)
+        if frame is None:      # yardimci oldu ya da sustu: mikrofon duz yola gecer (Mic), sonra yeniden denenir
+            raise DuplexDown(self.err or "ses gelmiyor")
         return self._gain(frame)
 
     def poll(self):
@@ -1130,7 +1132,7 @@ def speak(text, cache=False):
 # ----------------------------------------------------------------- ana dongu
 
 def read16(stream):
-    if isinstance(stream, (FileStream, Duplex)):
+    if isinstance(stream, (FileStream, Duplex, Mic)):
         return stream.read16()
     data, _ = stream.read(CHUNK * DECIM)
     x = data[:, 0].reshape(-1, DECIM).mean(axis=1) * float(cfg.get("mic_gain", 4.0))
@@ -1138,7 +1140,7 @@ def read16(stream):
 
 
 def drain(stream):
-    if isinstance(stream, Duplex):
+    if isinstance(stream, (Duplex, Mic)):
         return stream.drain()
     if stream.read_available:
         stream.read(stream.read_available)
@@ -1437,6 +1439,139 @@ HEALTH = core.p("state", "voice-health.json")
 MIC_WAIT = 25      # mikrofon bu kadar saniyede acilmadiysa asili sayilir ve kayda gecer
 
 
+class Mic:
+    """Mikrofon. Iki yolu vardir: yanki gidericili yardimci (soz kesme calisir) ve duz akis (yedek).
+    Surec kapanmadan yeniden acilir: ses aygiti degisince (kulaklik, hoparlor, harici mikrofon) yeni aygita gecer,
+    yanki giderici ses vermezse duz yola duser ve arada yeniden dener. Jarvis hicbir durumda sagir kalmaz."""
+    read_available = 0
+    RETRY = 1800               # yanki giderici calismadiysa bu kadar saniye sonra (ve her aygit degisiminde) yeniden denenir
+
+    def __init__(self):
+        self.b, self.retry_at, self.changed, self.watcher, self.dev = None, 0.0, 0.0, None, ""
+        self._open("acilis")
+        self._watch()
+
+    def _watch(self):
+        """Varsayilan ses aygitinin degisimini izleyen kucuk yardimci (voice/duplex.swift --watch)."""
+        if not os.path.exists(DUPLEX_BIN):
+            return
+        try:
+            self.watcher = subprocess.Popen([DUPLEX_BIN, "--watch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL)
+        except OSError:
+            return
+
+        def loop(p):
+            for raw in p.stdout:
+                line = raw.decode("utf-8", "ignore").strip()
+                if line.startswith("dev "):
+                    if self.dev and line != self.dev:
+                        self.changed = time.time()
+                    self.dev = line
+        threading.Thread(target=loop, args=(self.watcher,), daemon=True).start()
+
+    def _close(self):
+        global DUX
+        b, self.b, DUX = self.b, None, None
+        try:
+            if b is not None:
+                b.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _open(self, why):
+        """Once yanki gidericiyi dener: ilk ses 2,5 saniyede gelmezse calismiyor sayilir ve duz yola gecilir."""
+        global DUX
+        self._close()
+        if cfg.get("duplex") and os.path.exists(DUPLEX_BIN) and time.time() >= self.retry_at:
+            d = None
+            try:
+                d = Duplex()
+                if d.q.get(timeout=2.5) is None:
+                    raise RuntimeError(d.err or "ses gelmiyor")
+                DUX, self.b = d, d
+                _barge["vad"] = _barge["vad"] or VAD()
+                core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": True})
+                log("cift yonlu ses acik (%s): yanki giderici devrede, soz kesme calisir" % why)
+                return
+            except Exception as e:  # noqa: BLE001
+                reason = "ses gelmiyor" if isinstance(e, queue.Empty) else (str(e)[:160] or type(e).__name__)
+                if d is not None:
+                    d.close()
+                self.retry_at = time.time() + self.RETRY
+                core.write_json(DUPLEX_FAIL, {"ts": core.now(), "why": reason})
+                log("yanki giderici calismiyor (%s): duz ses yoluna gecildi, soz kesme kapali" % reason)
+        try:
+            sd._terminate()        # PortAudio aygit listesini acilista bir kez okur: yeni varsayilan aygit icin yenilenir
+            sd._initialize()
+        except Exception:  # noqa: BLE001
+            pass
+        s = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="float32", blocksize=CHUNK * DECIM)
+        s.start()
+        self.b = s
+        core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": False})
+        if why != "acilis" or cfg.get("duplex"):
+            log("mikrofon acik (%s): duz ses yolu" % why)
+
+    def reopen(self, why):
+        try:
+            self._open(why)
+        except Exception as e:  # noqa: BLE001
+            log("mikrofon yeniden acilamadi (%s): surec yeniden baslayacak" % (str(e).strip().splitlines()[0][:120] or type(e).__name__))
+            raise SystemExit(1)
+
+    def maintain(self, idle):
+        """Saniyede bir. Aygit degistiyse (1 sn bekleyip: takma sirasinda art arda olay gelir) ya da yeniden deneme
+        zamani geldiyse, kullanici konusmuyorken mikrofonu yeniden acar."""
+        if not idle:
+            return
+        if self.changed and time.time() - self.changed > 1.0:
+            self.changed, self.retry_at = 0.0, 0.0        # yeni aygitta yanki giderici yeniden denenir
+            self.reopen("ses aygiti degisti")
+        elif DUX is None and cfg.get("duplex") and self.retry_at and time.time() >= self.retry_at:
+            self.reopen("yanki giderici yeniden deneniyor")
+
+    def read16(self):
+        try:
+            if isinstance(self.b, Duplex):
+                return self.b.read16()
+            data, _ = self.b.read(CHUNK * DECIM)
+            x = data[:, 0].reshape(-1, DECIM).mean(axis=1) * float(cfg.get("mic_gain", 4.0))
+            return (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16)
+        except DuplexDown as e:
+            self.retry_at = time.time() + self.RETRY
+            core.write_json(DUPLEX_FAIL, {"ts": core.now(), "why": str(e)[:160]})
+            log("yanki giderici durdu (%s): duz ses yoluna geciliyor" % e)
+            self.reopen("yanki giderici durdu")
+        except SystemExit:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # Aygit cikarildi (kulaklik mikrofonu gibi): akis hata verir. Yeni varsayilan aygitla yeniden acilir.
+            log("mikrofon akisi koptu (%s)" % (str(e).strip().splitlines()[0][:100] or type(e).__name__))
+            time.sleep(0.5)
+            self.retry_at = 0.0
+            self.reopen("mikrofon akisi koptu")
+        return np.zeros(CHUNK, dtype=np.int16)
+
+    def drain(self):
+        if isinstance(self.b, Duplex):
+            return self.b.drain()
+        try:
+            if self.b.read_available:
+                self.b.read(self.b.read_available)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self._close()
+        if self.watcher and self.watcher.poll() is None:
+            self.watcher.terminate()
+        return False
+
+
 def open_mic():
     """Mikrofonu acar. Acilamazsa ya da CoreAudio cevap vermezse (20 Aralik: surec `Pa_OpenStream` icinde 7 dakika asili
     kaldi, hicbir kayit dusmedi, Jarvis sagir oldugu halde calisiyor gorundu) nedenini kayda ve durum dosyasina yazar.
@@ -1458,29 +1593,14 @@ def open_mic():
                  " (izin penceresi acik olabilir ya da coreaudiod takili)")
 
     threading.Thread(target=watch, daemon=True).start()
-    global DUX
-    failed = core.read_json(DUPLEX_FAIL, {}) or {}
-    if cfg.get("duplex") and os.path.exists(DUPLEX_BIN) and core.now() - float(failed.get("ts", 0)) > 600:
-        try:
-            DUX = Duplex()
-            _barge["vad"] = VAD()
-            done.set()
-            core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": True})
-            log("cift yonlu ses acik: yanki giderici devrede, soz kesme calisir")
-            return DUX
-        except Exception as e:  # noqa: BLE001
-            DUX = None
-            core.write_json(DUPLEX_FAIL, {"ts": core.now(), "why": str(e)[:200]})
-            log("cift yonlu ses acilamadi (%s): eski ses yoluna donuldu" % str(e)[:160])
     try:
-        stream = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="float32", blocksize=CHUNK * DECIM)
+        mic = Mic()
     except Exception as e:  # noqa: BLE001
         done.set()
         fail("mikrofon acilamadi (%s)" % (str(e).strip().splitlines()[0][:120] or type(e).__name__))
         raise SystemExit(1)
     done.set()
-    core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": False})
-    return stream
+    return mic
 
 
 def main():
@@ -1519,6 +1639,8 @@ def main():
                     log("soz kesme ayari degisti: dinleyici yeniden basliyor")
                     brain.stop()
                     raise SystemExit(0)
+                if isinstance(stream, Mic):
+                    stream.maintain(idle=not seg and now > awake_until and not _chat["busy"])
                 if not test_wav:
                     from jarvis import quiet
                     QUIET[0] = quiet.is_on()
