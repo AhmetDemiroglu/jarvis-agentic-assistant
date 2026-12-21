@@ -1,5 +1,6 @@
 // Jarvis masaustu penceresi: HUD'u (127.0.0.1) tarayicisiz, tam ekran olabilen yerel bir pencerede gosterir.
 // Yalniz goruntuler: komut ve onay yine iMessage'dan gelir.
+import Carbon.HIToolbox
 import Cocoa
 import WebKit
 import CoreLocation
@@ -62,6 +63,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         buildMenu()
         load()
         startLocation()
+        registerStopKey()
+    }
+
+    // Control+Option+J: Jarvis'i susturur. Uygulama onde olmasa da calisir, mikrofona bagli degildir.
+    func registerStopKey() {
+        var ref: EventHotKeyRef?
+        let id = EventHotKeyID(signature: OSType(0x4A525653), id: 1)
+        RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(controlKey | optionKey), id, GetApplicationEventTarget(), 0, &ref)
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            let port = ProcessInfo.processInfo.environment["JARVIS_HUD_PORT"] ?? "7733"
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/stop")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("1", forHTTPHeaderField: "X-Jarvis")
+            req.httpBody = "{}".data(using: .utf8)
+            URLSession.shared.dataTask(with: req).resume()
+            return noErr
+        }, 1, &spec, nil, nil)
     }
 
     func load() { web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)) }

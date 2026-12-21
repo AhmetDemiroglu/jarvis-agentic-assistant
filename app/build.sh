@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 OUT="build/Jarvis.app"
 rm -rf build && mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
-swiftc -O -o "$OUT/Contents/MacOS/Jarvis" JarvisApp.swift -framework Cocoa -framework WebKit -framework CoreLocation
+swiftc -O -o "$OUT/Contents/MacOS/Jarvis" JarvisApp.swift -framework Cocoa -framework WebKit -framework CoreLocation -framework Carbon
 /usr/bin/python3 icon.py "$OUT/Contents/Resources/Jarvis.icns" || true
 cat > "$OUT/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>

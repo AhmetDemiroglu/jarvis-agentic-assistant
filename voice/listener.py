@@ -546,7 +546,7 @@ def soft_echo():
     global ECHO
     if ECHO is None:
         from echo import SoftEcho
-        ECHO = SoftEcho(margin=float(cfg.get("barge_margin", 3.0)))
+        ECHO = SoftEcho(margin=float(cfg.get("barge_margin", 2.2)), gain=float(cfg.get("mic_gain", 4.0)))
     return ECHO
 
 
@@ -563,11 +563,30 @@ def barge_reset():
         _barge["vad"].reset_states()
 
 
+STOP_FILE = core.p("state", "voice-stop.json")
+
+
+def stop_requested():
+    """Kullanici kisayolla ya da arayuzden 'sus' dedi mi? Her ses aygitinda calisir: mikrofona bagli degildir."""
+    try:
+        if time.time() - os.path.getmtime(STOP_FILE) < 2.0:
+            os.unlink(STOP_FILE)
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def barge_check():
     """Jarvis konusurken mikrofona bakar. Yanki giderici Jarvis'in sesini sildigi icin kalan konusma kullanicinindir.
     Ust uste yeterince konusma karesi gelirse calan ses kesilir ve BargeIn firlatilir (son kareler yeni sozun basidir)."""
     if not _barge["on"]:
         return
+    if stop_requested():
+        if DUX is not None:
+            DUX.stop()
+        log("susturuldu: kisayol ya da arayuz")
+        raise BargeIn([])
     need, thr = int(cfg.get("barge_frames", 4)), float(cfg.get("barge_threshold", 0.6))
     if DUX is None:
         # Yedek yol: yalniz kendi cikis akisimiz acikken (calinan ses biliniyorken) bakilir. Kalan ses hem yuksek
@@ -616,7 +635,8 @@ class Out:
                 self.sent += len(part)
                 self.s.write(part)
                 return barge_check()
-            return self.s.write(part)
+            self.s.write(part)
+            return barge_check()
         if self.t0 is None:
             # Ses uretilirken (2 sn kadar) biriken ortam sesi "araya girdi" sayilmasin: soz kesme ilk heceyle baslar.
             barge_reset()
@@ -1496,10 +1516,13 @@ class Mic:
     BACKOFF = (4, 15, 45, 120, 300, 600)       # yoklama araliklari (sn); sonuncusu surekli yinelenir
 
     def __init__(self):
-        self.b, self.changed, self.watcher, self.dev = None, 0.0, None, ""
+        self.b, self.changed, self.watcher, self.dev, self.kind = None, 0.0, None, "", ""
         self.probe_at, self.tries, self.probing, self.ready = 0.0, 0, False, False
-        self._open("acilis", duplex=True)
         self._watch()
+        t = time.time()
+        while not self.dev and time.time() - t < 1.5:      # aygit turu bilinsin: kulaklikta yanki giderici denenmez
+            time.sleep(0.05)
+        self._open("acilis", duplex=True)
 
     def _watch(self):
         """Varsayilan ses aygitinin degisimini izleyen kucuk yardimci (voice/duplex.swift --watch)."""
@@ -1518,6 +1541,7 @@ class Mic:
                     if self.dev and line != self.dev:
                         self.changed = time.time()
                     self.dev = line
+                    self.kind = (line.split() + [""] * 4)[3]
         threading.Thread(target=loop, args=(self.watcher,), daemon=True).start()
 
     def _close(self):
@@ -1540,7 +1564,10 @@ class Mic:
         global DUX
         self._close()
         self.ready = False
-        if duplex and cfg.get("duplex") and os.path.exists(DUPLEX_BIN):
+        # Kulaklikta hoparlor sesi mikrofona ulasmaz: macOS yanki gidericisine gerek yok, soz kesme yazilimla yapilir.
+        # (21 Aralik: Bluetooth kulaklikta yanki giderici "calisiyor" gorundu ama soz kesme hic tetiklenmedi.)
+        phones = self.kind == "kulaklik"
+        if duplex and cfg.get("duplex") and os.path.exists(DUPLEX_BIN) and not phones:
             d = None
             try:
                 d = Duplex()
@@ -1570,7 +1597,10 @@ class Mic:
         if ECHO is not None:
             ECHO.forget()          # aygit degismis olabilir: oda ve gecikme icin ogrenilen suzgec gecersiz
         core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": False})
-        if cfg.get("duplex"):
+        if phones:
+            self.probe_at = 0.0
+            log("mikrofon acik (%s): kulaklik, soz kesme yazilimla" % why)
+        elif cfg.get("duplex"):
             self._plan(reset=not duplex)
             log("mikrofon acik (%s): duz ses yolu, yanki giderici %d sn sonra yoklanacak" % (why, int(self.probe_at - time.time())))
 
@@ -1605,7 +1635,7 @@ class Mic:
             self.changed = 0.0
             self.reopen("ses aygiti degisti")
             return
-        if DUX is not None or not cfg.get("duplex") or not os.path.exists(DUPLEX_BIN):
+        if DUX is not None or not cfg.get("duplex") or not os.path.exists(DUPLEX_BIN) or self.kind == "kulaklik":
             return
         if self.ready and idle:
             self.reopen("yoklama tuttu", duplex=True)
@@ -1641,17 +1671,17 @@ class Mic:
             pass
 
     def poll16(self):
-        """Duz akista o ana kadar birikmis sesi beklemeden verir (16 kHz). Jarvis konusurken soz kesme buradan dinler."""
+        """Duz akista o ana kadar birikmis sesi beklemeden verir (16 kHz, HAM: kazanc uygulanmaz, kirpilmaz).
+        Jarvis konusurken yanki ayiklayici bunu okur: kazancli ses hoparlor yankisinda kirpiliyordu."""
         try:
             n = self.b.read_available
             n -= n % DECIM
             if n <= 0:
-                return np.zeros(0, dtype=np.int16)
+                return np.zeros(0)
             data, _ = self.b.read(n)
-            x = data[:, 0].reshape(-1, DECIM).mean(axis=1) * float(cfg.get("mic_gain", 4.0))
-            return (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16)
+            return data[:, 0].reshape(-1, DECIM).mean(axis=1).astype(np.float64) * 32767.0
         except Exception:  # noqa: BLE001
-            return np.zeros(0, dtype=np.int16)
+            return np.zeros(0)
 
     def __enter__(self):
         return self

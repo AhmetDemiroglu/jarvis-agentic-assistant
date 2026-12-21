@@ -157,6 +157,10 @@ Ayrım yapılamazsa satırlar "Konuşma" diye kalır.
 
 Toplantı özetinde yapılacak iş varsa Jarvis bunları numaralı olarak yazar ve hatırlatma kurmayı sorar ("hepsini yarın 10'a kur").
 
+**Jarvis'i susturmak.** Konuşurken sözünü kesmenin üç yolu var. Kulaklıkta ya da harici hoparlörde konuşman yeter.
+Mac'in kendi hoparlöründe Jarvis'in sesi mikrofona senin sesinden çok daha güçlü gelir, sesle kesme güvenilir değildir:
+orada **Control+Option+J** kısayolunu kullan (Jarvis penceresi açıkken her uygulamadan çalışır). Jarvis penceresinde Esc de susturur.
+
 **Sağlık kontrolü.** Jarvis 5 dakikada bir kendi parçalarını sınar (mikrofon, kamera, mesaj kanalı, konuşma tanıma, disk). Model çağırmaz.
 Bir sorun iki kontrolde sürerse bir kez mesaj atar, düzelince bir kez daha haber verir. Elle: `jarvis health`.
 

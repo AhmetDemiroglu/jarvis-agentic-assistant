@@ -604,7 +604,11 @@ class Handler(BaseHTTPRequestHandler):
             ok_, msg = mail_action(body)
             return self._send(200 if ok_ else 400, json.dumps({"ok": ok_, "msg": msg}, ensure_ascii=False).encode("utf-8"),
                               "application/json; charset=utf-8")
-        if self.path == "/api/voice-test":
+        if self.path == "/api/stop":
+            # Jarvis'i sustur: konusmayi keser. Mikrofona bagli degildir, her ses aygitinda calisir.
+            core.write_json(core.p("state", "voice-stop.json"), {"ts": core.now()})
+            done = True
+        elif self.path == "/api/voice-test":
             core.write_json(core.p("state", "voice-cmd.json"), {"test": True})
             done = True
         elif self.path == "/api/sfx":

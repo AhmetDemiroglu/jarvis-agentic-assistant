@@ -29,8 +29,22 @@ if CommandLine.arguments.contains("--watch") {
         AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &id)
         return id
     }
+    // Cikis aygitinin turu: kulaklikta (Bluetooth ya da kulaklik cikisi) hoparlor sesi mikrofona ulasmaz.
+    func kind(_ dev: AudioObjectID) -> String {
+        var t: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &t)
+        if t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE { return "kulaklik" }
+        var src: UInt32 = 0
+        size = UInt32(MemoryLayout<UInt32>.size)
+        var s = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDataSource, mScope: kAudioObjectPropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
+        if AudioObjectGetPropertyData(dev, &s, 0, nil, &size, &src) == noErr, src == 0x6864706E { return "kulaklik" }   // 'hdpn'
+        return "hoparlor"
+    }
     func report() {
-        print("dev \(current(kAudioHardwarePropertyDefaultInputDevice)) \(current(kAudioHardwarePropertyDefaultOutputDevice))")
+        let o = current(kAudioHardwarePropertyDefaultOutputDevice)
+        print("dev \(current(kAudioHardwarePropertyDefaultInputDevice)) \(o) \(kind(o))")
         fflush(stdout)
     }
     for sel in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {

@@ -679,7 +679,12 @@ $("b_close").onclick = () => $("drawer").classList.remove("open");
 $("b_test").onclick = async () => { if (await saveSection("voice")) { await post("/api/voice-test", {}); note(true, "Ses hazırlanıyor, birkaç saniye içinde konuşacak.", ""); } };
 $("s_provider").onchange = showFields;
 for (const k of RANGES) $("s_" + k).oninput = e => $("v_" + k).textContent = e.target.value;
-addEventListener("keydown", e => { if (e.key === "Escape") $("drawer").classList.remove("open"); });
+addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if ($("drawer").classList.contains("open")) return $("drawer").classList.remove("open");
+  post("/api/stop", {});      // panel kapaliyken Esc: Jarvis susar
+});
+$("core").addEventListener("click", () => { if (V.state === "speaking") post("/api/stop", {}); });
 /* Dogrudan sekme acma: adresin sonuna #tab=kanal yazilirsa ayarlar o sekmede acilir. */
 const TAB = (location.hash.match(/tab=(\w+)/) || [])[1];
 document.querySelector(".tab.on").click();     // acilista etkin sekmenin islem dugmeleri alt cubuga yerlesir
