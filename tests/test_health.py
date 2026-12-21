@@ -76,6 +76,35 @@ class Health(unittest.TestCase):
             self.assertEqual(self.run_with(bad), (0, 0))
         self.assertEqual(self.run_with(bad), (1, 0))
 
+    def test_gidip_gelen_ariza_alti_saat_icinde_yeniden_yazilmaz(self):
+        self.repair = {}
+        bad, good = [("mic", "Mikrofon", False, "Mikrofon açılamadı.")], [("mic", "Mikrofon", True, "")]
+        self.run_with(bad)
+        self.assertEqual(self.run_with(bad), (1, 0))
+        self.assertEqual(self.run_with(good), (0, 1))
+        for _ in range(3):                                   # ayni ariza uc kez daha gidip gelir
+            self.run_with(bad)
+            self.assertEqual(self.run_with(bad), (0, 0))
+            self.assertEqual(self.run_with(good), (0, 0))
+        self.assertEqual(len(self.sent()), 2)                # bir uyari, bir duzeldi: baska mesaj yok
+
+    def test_kaldirilan_kontrolun_eski_uyarisi_duzeldi_diye_yazilmaz(self):
+        self.core.write_json(self.health.STATE, {"told": {"duplex": 1.0}, "fails": {"duplex": 8}})
+        self.assertEqual(self.run_with([("barge", "Söz kesme: sesle (kulaklık)", True, "")]), (0, 0))
+        self.assertEqual(self.sent(), [])
+        self.assertEqual(self.core.read_json(self.health.STATE)["told"], {})
+
+    def test_soz_kesme_hicbir_durumda_ariza_sayilmaz(self):
+        os.makedirs(self.core.p("state"), exist_ok=True)
+        import time
+        for vh in ({"ok": True, "duplex": False, "barge": "yazilim"}, {"ok": True, "duplex": False, "barge": "kisayol"},
+                   {"ok": True, "duplex": True, "barge": "sistem"}, {"ok": True, "duplex": False}):
+            self.core.write_json(self.core.p("state", "voice-health.json"), vh)
+            self.core.write_json(self.core.p("state", "voice.json"), {"ts": time.time(), "state": "idle"})
+            self.core.write_json(self.core.p("config.json"), {"voice": {"enabled": True, "duplex": True}})
+            rows = [r for r in self.health.checks() if r[0] in ("barge", "duplex")]
+            self.assertEqual([(r[0], r[2]) for r in rows], [("barge", True)], vh)
+
 
 if __name__ == "__main__":
     unittest.main()

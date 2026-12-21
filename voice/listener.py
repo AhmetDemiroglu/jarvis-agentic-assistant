@@ -1540,6 +1540,7 @@ class Mic:
     def __init__(self):
         self.b, self.changed, self.watcher, self.dev, self.kind = None, 0.0, None, "", ""
         self.probe_at, self.tries, self.probing, self.ready = 0.0, 0, False, False
+        self.zeros, self.zero_wait = 0, 0.0
         self._watch()
         t = time.time()
         while not self.dev and time.time() - t < 1.5:      # aygit turu bilinsin: kulaklikta yanki giderici denenmez
@@ -1598,7 +1599,7 @@ class Mic:
                 DUX, self.b = d, d
                 _barge["vad"] = _barge["vad"] or VAD()
                 self.tries = 0
-                core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": True})
+                core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": True, "barge": "sistem"})
                 log("cift yonlu ses acik (%s): yanki giderici devrede, soz kesme calisir" % why)
                 return
             except Exception as e:  # noqa: BLE001
@@ -1618,7 +1619,10 @@ class Mic:
         _barge["vad"] = _barge["vad"] or VAD()
         if ECHO is not None:
             ECHO.forget()          # aygit degismis olabilir: oda ve gecikme icin ogrenilen suzgec gecersiz
-        core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": False})
+        # Soz kesme bu yolda da calisir mi? Kulaklikta evet (yazilimla). Hoparlorde yanki guclu oldugu icin sesle
+        # kesilemez, kisayol kalir: bu bir ariza degil, bilinen sinirdir (saglik kontrolu uyari yazmaz).
+        core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": False,
+                                 "barge": "yazilim" if phones and cfg.get("barge_soft", True) else "kisayol"})
         if phones:
             self.probe_at = 0.0
             log("mikrofon acik (%s): kulaklik, soz kesme yazilimla" % why)
@@ -1670,6 +1674,17 @@ class Mic:
                 return self.b.read16()
             data, _ = self.b.read(CHUNK * DECIM)
             raw = data[:, 0].reshape(-1, DECIM).mean(axis=1)
+            # Gercek mikrofon hicbir zaman tam sifir vermez (oda gurultusu vardir). Akis 3 saniye tam sifir veriyorsa
+            # kopmustur (aygit mod degistirdi): yeniden acilir. Yine sifirsa 15 saniyede bir yeniden denenir.
+            if not raw.any():
+                self.zeros += 1
+                if self.zeros >= 38 and time.time() >= self.zero_wait:
+                    self.zeros, self.zero_wait = 0, time.time() + 15
+                    log("mikrofon akisi sessizlige dustu: yeniden aciliyor")
+                    self.reopen("mikrofon sessizlige dustu", duplex=True)
+                    return np.zeros(CHUNK, dtype=np.int16)
+            else:
+                self.zeros = 0
             # Toplanti kaydi kazancsiz ham sesi alir. Olcum (21 Aralik, Bluetooth kulaklik): 4 kat kazanc sesi tam olcekte
             # kirpiyordu (tepe 32768, dilimlerin cogu 20.000 ustu) ve dokum bozuluyordu.
             self.raw = (np.clip(raw, -1.0, 1.0) * 32767).astype(np.int16)

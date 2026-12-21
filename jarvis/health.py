@@ -79,12 +79,12 @@ def checks():
             add("stt", "Konuşma tanıma", _port(7734), "Tanıma sunucusu cevap vermiyor: dinleyici yeniden başlatmalı.")
         add("meeting", "Toplantı kaydı yardımcısı", os.path.exists(os.path.join(core.REPO, "voice", "bin", "meeting")),
             "Derlenmemiş: voice/build-meeting.sh")
-        d = core.read_json(core.p("state", "duplex-failed.json"), {}) or {}
-        if voice.get("duplex") and alive:
-            # Dinleyici gercekte hangi ses yolunda calistigini yazar: yanki giderici dustuyse soz kesme calismaz.
-            add("duplex", "Söz kesme", vh.get("duplex", True),
-                "Yankı giderici devrede değil (%s): Jarvis konuşurken araya giremezsin, gerisi çalışıyor. "
-                "Jarvis 30 dakikada bir ve ses aygıtı değişince yeniden dener. Sürerse Mac'i yeniden başlat." % ((d.get("why") or "bilinmiyor")[:80]))
+        if alive:
+            # Soz kesme ariza olarak bildirilmez. 21 Aralik'ta bu satir "yanki giderici devrede degil" diye uc kez uyari
+            # yolladi. Sonuncusunda Jarvis kulakliktaydi: orada macOS yanki gidericisi bilerek kullanilmaz, soz kesme
+            # yazilimla calisiyordu. Yani kontrol yanlis soruyu soruyordu ("yanki giderici acik mi") ve kullanicinin
+            # yapabilecegi bir sey yoktu. Durum burada yalniz bilgi olarak gorunur.
+            add("barge", "Söz kesme: " + BARGE.get(vh.get("barge") or ("sistem" if vh.get("duplex", True) else "kisayol"), "bilinmiyor"), True)
     try:
         from . import presence
         if presence.conf()["enabled"] and voice.get("enabled"):
@@ -162,6 +162,11 @@ REPAIR_MAX = 4          # gunde anahtar basina en fazla bu kadar onarim denemesi
 WAIT = {"camera": 6, "duplex": 8}    # kamera baska uygulamadayken acilamaz, yanki giderici bir kez yeniden denenir: ariza sayilmadan once beklenir
 
 
+BARGE = {"sistem": "sesle (macOS yankı gidericisi)", "yazilim": "sesle (kulaklık)",
+         "kisayol": "Command+J ile (bu hoparlörde sesle kesilemiyor)"}
+AGAIN = 6 * 3600        # ayni parca icin ikinci uyari en erken bu kadar saniye sonra: gidip gelen ariza mesaj yagdirmaz
+
+
 def tick(repair=None):
     """Arka plan dongusu cagirir. Sorun iki kontrolde surerse once kendisi onarmayi dener (varsa). Onarim tutarsa
     kullaniciya yazilmaz, yalniz olay kaydina gecer. Tutmazsa ne denedigini soyleyerek bir kez bildirir, duzelince
@@ -169,6 +174,7 @@ def tick(repair=None):
     repair = REPAIR if repair is None else repair
     st = core.read_json(STATE, {}) or {}
     fails, told, tried = st.get("fails") or {}, st.get("told") or {}, st.get("tried") or {}
+    last, hushed = st.get("last") or {}, st.get("hushed") or []       # son uyari zamani; sessizce isaretlenenler
     day = st.get("day") if (st.get("day") or {}).get("date") == core.today() else {"date": core.today()}
     rows = checks()
     new, fixed = [], []
@@ -177,6 +183,9 @@ def tick(repair=None):
             fails.pop(key, None)
             did = tried.pop(key, None)
             was = told.pop(key, None)
+            if key in hushed:              # uyarisi yazilmamisti: duzeldigi de yazilmaz
+                hushed.remove(key)
+                was = None
             if was:
                 fixed.append("%s (%s'de bildirmiştim%s)" % (name, time.strftime("%H:%M", time.localtime(float(was))),
                                                            ", " + did + " ve geçti" if did else ", kendiliğinden geçti"))
@@ -196,8 +205,20 @@ def tick(repair=None):
                 continue
         if key not in told and n >= first + (2 if key in tried else 0):
             told[key] = core.now()
+            if core.now() - float(last.get(key, 0)) < AGAIN:
+                # Bu parca icin kisa sure once uyari gitti (ariza gidip geliyor): ayni mesaj yeniden yazilmaz.
+                hushed.append(key)
+                core.event("health", "Yineleyen sorun, yeniden bildirilmedi: %s" % name)
+                continue
+            last[key] = core.now()
             new.append("- **%s:** %s%s" % (name, fix, (" Denedim: %s, düzelmedi." % tried[key]) if key in tried else ""))
+    live = {r[0] for r in rows}
+    for d_ in (fails, told, tried):        # artik kontrol edilmeyen parcalarin eski kaydi kalmasin
+        for k in [k for k in d_ if k not in live]:
+            d_.pop(k)
+    hushed = [k for k in hushed if k in told]
     core.write_json(STATE, {"ts": core.now(), "fails": fails, "told": told, "tried": tried, "day": day,
+                            "last": last, "hushed": hushed,
                             "rows": [{"name": r[1], "ok": r[2], "fix": r[3]} for r in rows]})
     from . import notify
     if new:
