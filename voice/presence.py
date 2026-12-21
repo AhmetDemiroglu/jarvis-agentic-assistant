@@ -303,6 +303,7 @@ def handle_cmd(eye):
         if eye.open():
             who, best = identify(eye, 3.5)
             eye.close()
+            put_state(camera="ok")     # kamera acildi: yuz gorulmese de calisiyor
             if who != "unknown":
                 put_state(who=who, ts=core.now(), score=round(best, 2), camera="ok")
             # Her kontrolun sonucu ayrica yazilir: "yuz gorulmedi" de bir bilgidir (jarvis look ve kamera notu bunu okur).
@@ -338,6 +339,13 @@ def main():
     last_seen, last_greet, logged_cam = time.time(), 0.0, ""
     put_state(enrolled=load_known() is not None, running=core.now())
     log("goz hazir")
+    if presence.state().get("camera", "ok") != "ok":
+        # Onceki surecten kalan hata durumu: bir kez acip bakilir. Bakilmazsa kullanici bilgisayar basindayken
+        # (nobet yok, kamera acilmaz) eski hata saatlerce durur ve saglik kontrolu "yeniden baslattim, duzelmedi" der.
+        ok = eye.open()
+        eye.close()
+        put_state(camera="ok" if ok else (eye.why or "Kamera açılamadı"))
+        log("acilista kamera denendi: %s" % ("calisiyor" if ok else eye.why))
     parent = os.getppid()
     while True:
         if os.getppid() != parent:
@@ -377,11 +385,16 @@ def main():
             else:
                 if logged_cam != "ok":
                     logged_cam = "ok"
+                    # Durum dosyasi da duzelir. Yazilmazsa eski "acilamadi" kalir: 21 Aralik'ta kamera 17:17'de yeniden
+                    # acildi, saglik kontrolu 17:15'teki hatayi 40 dakika okudu ve yanlis uyari yolladi.
+                    put_state(camera="ok")
                     log("kamera izliyor (kilit: %s)" % lock)
                 f = eye.frame()
                 if f is None:
                     eye.close()
                     cam_fail = time.time()
+                    logged_cam = "kare"
+                    put_state(camera="Kamera açıldı ama görüntü vermedi")
                     log("kamera kare vermedi (kilit: %s)" % lock)
                 elif prev is not None:
                     hits = hits + 1 if motion(prev, f) > 0.02 else 0
