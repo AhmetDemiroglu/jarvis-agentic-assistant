@@ -29,7 +29,8 @@ STATE = core.p("state", "meeting.json")
 HELPER = os.path.join(core.REPO, "voice", "bin", "meeting")
 STT_URL = "http://127.0.0.1:7734/inference"
 DEFAULTS = {"language": "tr", "summary": True, "keep_audio": True, "remind_minutes": 30, "auto_stop_silence_minutes": 180}
-JUNK = ("altyaz", "izlediğiniz için", "izlediginiz icin", "abone ol", "♪")
+# Konusma tanimanin sessizlikte ve muzikte uydurdugu kaliplar (aksansiz, kucuk harf karsilastirilir).
+JUNK = ("altyaz", "izlediginiz icin", "abone ol", "bir sonraki videoda", "tesekkur ederim izlediginiz")
 NAME_RE = re.compile(r"\b(?:h?ey|hay|hi)?[\s,]*[cçjg][aeâ]r?[vw][iıe][sşz]\b[\s,.!?:]*", re.I)
 ON_RE = re.compile(r"\b(toplanti|gorusme|kayit) modu(nu|na)? (gec|ac|basla|baslat|gir)\b"
                    r"|\b(toplanti|gorusme|konusma)(yi|yu)? (kaydet|kayda al|dinle)\b"
@@ -334,7 +335,7 @@ def threshold(en, who, pos=None):
     old = float(pos.get("mic_floor") or 0)
     floor = min(old * 1.03, now) if old else now      # yavasca yukselebilir: oda gurultusu artarsa uyum saglar
     pos["mic_floor"] = round(max(floor, 1.0), 1)
-    return max(260.0, floor * 3.0)
+    return max(90.0, floor * 3.0)      # mikrofon izi hamdir (kazancsiz): konusma birkac yuz duzeyinde olabilir
 
 
 def next_window(en, thr, final, pause=8, longest=280, least=4):
@@ -388,6 +389,11 @@ def stt(a, lang="tr", url=STT_URL):
         return None           # sunucu cevap vermedi: parca tuketilmez, sonra yeniden denenir
     finally:
         os.unlink(path)
+
+
+def junk(txt):
+    p = _plain(txt or "")
+    return len(p) < 2 or "♪" in txt or any(j in p for j in JUNK)
 
 
 def _tracks(mid):
@@ -477,8 +483,7 @@ def transcribe_pending(mid, final=False, stt_fn=None, budget=25.0):
                 txt = stt_fn(a[s * FRAME:e * FRAME], lang)
                 if txt is None:
                     break
-                low = txt.lower()
-                if len(txt) >= 2 and not any(j in low for j in JUNK):
+                if not junk(txt):
                     echo = both and is_echo(txt, lines(mid), t0, t1)
                     cmd = who == "ben" and NAME_RE.search(txt) and voice_intent(NAME_RE.sub(" ", txt)) == "off"
                     if cmd and not echo:
@@ -772,7 +777,7 @@ def label_speakers(mid, run=None, stt_fn=None):
         made = []
         for a, b, spk in turns:
             txt = stt_fn(_samples(path, int(max(0.0, a - 0.15) * RATE), int((b - a + 0.3) * RATE)), lang)
-            if txt and len(txt) >= 2 and not any(j in txt.lower() for j in JUNK):
+            if txt and not junk(txt):
                 made.append({"t": round(a, 1), "d": round(b - a, 1), "who": "ben", "spk": name(spk), "text": txt,
                              "ts": round(float(m.get("started") or 0) + a, 1)})
         out += made or [dict(r, spk=name(top))]

@@ -57,9 +57,18 @@ var asbd = AudioStreamBasicDescription()
 var asbdSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
 var fmtAddr = addr(kAudioTapPropertyFormat)
 st = AudioObjectGetPropertyData(tapID, &fmtAddr, 0, nil, &asbdSize, &asbd)
-guard st == noErr, let inFmt = AVAudioFormat(streamDescription: &asbd) else { fail("dokunus bicimi okunamadi (\(st))") }
+guard st == noErr, AVAudioFormat(streamDescription: &asbd) != nil else { fail("dokunus bicimi okunamadi (\(st))") }
 let outFmt = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
-guard let conv = AVAudioConverter(from: inFmt, to: outFmt) else { fail("donusturucu kurulamadi") }
+// Dokunusun bildirdigi hiz her zaman gercek akis hizi degildir. Olcum (21 Aralik, Bluetooth kulaklik, gorusme modunda):
+// ses bildirilenden yavas akiyordu, kayit 60 ms ses ve 100 ms bosluk seklinde parcalandi ve anlasilmaz cikti.
+// Bu yuzden hiz ilk saniyede olculur (gelen ornek sayisi / gecen sure) ve donusturucu olculen hizla kurulur.
+var inFmt: AVAudioFormat!
+var conv: AVAudioConverter!
+var calFrames: Double = 0
+var calHost: UInt64 = 0
+var calSample: Double = 0
+var calSeen = 0
+let rates: [Double] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000]
 
 // 2. Dokunusu okuyabilmek icin gecici, ozel bir birlesik aygit. Saat, o anki cikis aygitindan gelir.
 let outDev = defaultOutput()
@@ -92,8 +101,41 @@ let ioQueue = DispatchQueue(label: "meeting.io")
 var procID: AudioDeviceIOProcID?
 
 st = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, ioQueue) { _, inData, inTime, _, _ in
-    guard let pcm = AVAudioPCMBuffer(pcmFormat: inFmt, bufferListNoCopy: inData, deallocator: nil), pcm.frameLength > 0 else { return }
     let host = inTime.pointee.mHostTime
+    if conv == nil {
+        // Hiz olcumu. Ilk yarim saniye atlanir (Bluetooth acilirken parcalar duzensiz gelir: sayarak olcum 8.784 verdi,
+        // gercek hiz 16.000'di). Sonraki 1 saniyede aygitin kendi ornek sayaci (mSampleTime) saate bolunur.
+        // Aygitin bildirdigi hiz buna yakinsa o kullanilir, degilse olculen hiz en yakin standart degere yuvarlanir.
+        calSeen += 1
+        let t = Double(host) * Double(tb.numer) / Double(tb.denom) / 1e9
+        if calSeen == 1 { calFrames = t; return }
+        if calHost == 0 {
+            if t - calFrames < 0.5 { return }
+            calHost = host
+            calSample = inTime.pointee.mSampleTime
+            return
+        }
+        let elapsed = Double(host &- calHost) * Double(tb.numer) / Double(tb.denom) / 1e9
+        if elapsed < 1.0 { return }
+        let measured = (inTime.pointee.mSampleTime - calSample) / elapsed
+        var nominal: Float64 = 0
+        var nsize = UInt32(MemoryLayout<Float64>.size)
+        var naddr = addr(kAudioDevicePropertyNominalSampleRate)
+        AudioObjectGetPropertyData(aggID, &naddr, 0, nil, &nsize, &nominal)
+        let snapped = rates.min(by: { abs($0 - measured) < abs($1 - measured) }) ?? asbd.mSampleRate
+        let real = (nominal > 0 && abs(nominal - measured) / nominal < 0.15) ? nominal : snapped
+        var fixed = asbd
+        fixed.mSampleRate = real
+        guard let f = AVAudioFormat(streamDescription: &fixed), let c = AVAudioConverter(from: f, to: outFmt) else {
+            say("err donusturucu kurulamadi")
+            exit(5)
+        }
+        inFmt = f
+        conv = c
+        say(String(format: "rate %.0f olculen %.0f aygit %.0f dokunus %.0f", real, measured, nominal, asbd.mSampleRate))
+        return
+    }
+    guard let pcm = AVAudioPCMBuffer(pcmFormat: inFmt, bufferListNoCopy: inData, deallocator: nil), pcm.frameLength > 0 else { return }
     if baseHost == 0 {
         baseHost = host
         say(String(format: "start %.3f", Date().timeIntervalSince1970))

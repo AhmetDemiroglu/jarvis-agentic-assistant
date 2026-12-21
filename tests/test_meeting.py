@@ -122,6 +122,11 @@ class Transcript(unittest.TestCase):
         self.assertEqual(meeting.transcribe_pending("m7", stt_fn=lambda a, lang: None, budget=1), 0)
         self.assertEqual(meeting.transcribe_pending("m7", final=True, stt_fn=lambda a, lang: "Sonradan döküldü."), 1)
 
+    def test_uydurma_kaliplar_buyuk_i_ile_de_ayiklanir(self):
+        for t in ("İzlediğiniz için teşekkür ederim.", "Altyazı M.K.", "ABONE OLMAYI UNUTMAYIN", ""):
+            self.assertTrue(meeting.junk(t), t)
+        self.assertFalse(meeting.junk("İzmir'deki teslimat cuma günü."))
+
     def test_bos_ve_anlamsiz_tanima_yazilmaz(self):
         make("m8", quiet(1) + tone(3) + quiet(10), [])
         self.assertEqual(meeting.transcribe_pending("m8", final=True, stt_fn=lambda a, lang: "Altyazı M.K."), 0)

@@ -1462,6 +1462,12 @@ def looped(text):
     return len(parts) >= 3 and len(set(parts)) == 1
 
 
+def tr_lower(text):
+    """Turkce kucuk harf. Python 'İ' harfini 'i' ve ayri bir nokta isaretine cevirir: "İzlediğiniz için teşekkür ederim"
+    uydurmasi bu yuzden ayiklama listesine takilmiyordu."""
+    return text.replace("İ", "i").replace("I", "ı").lower()
+
+
 def is_named(text, peak=0.0):
     low = text.lower()
     extra = [n.strip().lower() for n in str(cfg.get("names", "")).split(",") if n.strip()]
@@ -1503,7 +1509,7 @@ def is_sleep(query):
 
 def ready_early(text, awake, peak):
     """Erken cevap icin uc kosul: bana soylenmis, icinde bir istek var, cumle bitmis gorunuyor."""
-    if any(j in text.lower() for j in JUNK) or not (awake or is_named(text, peak)):
+    if any(j in tr_lower(text) for j in JUNK) or not (awake or is_named(text, peak)):
         return False
     return len(strip_name(text)) >= 2 and looks_complete(text)
 
@@ -1663,8 +1669,15 @@ class Mic:
             if isinstance(self.b, Duplex):
                 return self.b.read16()
             data, _ = self.b.read(CHUNK * DECIM)
-            x = data[:, 0].reshape(-1, DECIM).mean(axis=1) * float(cfg.get("mic_gain", 4.0))
-            return (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16)
+            raw = data[:, 0].reshape(-1, DECIM).mean(axis=1)
+            # Toplanti kaydi kazancsiz ham sesi alir. Olcum (21 Aralik, Bluetooth kulaklik): 4 kat kazanc sesi tam olcekte
+            # kirpiyordu (tepe 32768, dilimlerin cogu 20.000 ustu) ve dokum bozuluyordu.
+            self.raw = (np.clip(raw, -1.0, 1.0) * 32767).astype(np.int16)
+            x = raw * float(cfg.get("mic_gain", 4.0))
+            peak = float(np.abs(x).max()) if len(x) else 0.0
+            if peak > 0.95:            # kazanc sesi kirpacaksa o kare kadar kisilir: sicak mikrofonda da temiz kalir
+                x = x * (0.95 / peak)
+            return (x * 32767).astype(np.int16)
         except DuplexDown as e:
             core.write_json(DUPLEX_FAIL, {"ts": core.now(), "why": str(e)[:160]})
             self.reopen("yanki giderici durdu: %s" % e)
@@ -1808,7 +1821,8 @@ def main():
             if rec.on:
                 # Toplanti modu: mikrofon yalniz kayda gider. Cevap, efekt, duyuru ve model cagrisi yok.
                 # Kapatma sozunu ("Jarvis toplanti bitti") dokum is parcacigi yakalar.
-                rec.feed(frame)
+                raw = getattr(stream, "raw", None)
+                rec.feed(raw if raw is not None and isinstance(getattr(stream, "b", None), sd.InputStream) else frame)
                 publish("idle", 0.0)
                 continue
             is_speech = vad.predict(frame, frame_size=640) > float(cfg.get("vad_threshold", 0.4))
@@ -1861,7 +1875,7 @@ def main():
                 t1 = time.time()
                 text = transcribe(audio)
                 stt_s = time.time() - t1
-            low = text.lower()
+            low = tr_lower(text)
             if cfg.get("debug"):
                 log("parca: %.1f sn, sesli kare %d, uyandirma %.2f, metin uzunlugu %d" % (len(audio) / RATE, n_speech, peak, len(text)))
             if len(text) < 2 or any(j in low for j in JUNK) or looped(text):
