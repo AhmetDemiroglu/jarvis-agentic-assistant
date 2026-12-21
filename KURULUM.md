@@ -159,7 +159,7 @@ Toplantı özetinde yapılacak iş varsa Jarvis bunları numaralı olarak yazar 
 
 **Jarvis'i susturmak.** Konuşurken sözünü kesmenin üç yolu var. Kulaklıkta ya da harici hoparlörde konuşman yeter.
 Mac'in kendi hoparlöründe Jarvis'in sesi mikrofona senin sesinden çok daha güçlü gelir, sesle kesme güvenilir değildir:
-orada **Control+Option+J** kısayolunu kullan (Jarvis penceresi açıkken her uygulamadan çalışır). Jarvis penceresinde Esc de susturur.
+orada **Command+J** kısayolunu kullan (Jarvis penceresi açıkken her uygulamadan çalışır). Jarvis penceresinde Esc de susturur. Susturulan Jarvis uykuya geçer: yeniden konuşmak için adıyla seslenirsin. Bu kısayol Jarvis açıkken diğer uygulamaların Command+J'sinin yerini alır.
 
 **Sağlık kontrolü.** Jarvis 5 dakikada bir kendi parçalarını sınar (mikrofon, kamera, mesaj kanalı, konuşma tanıma, disk). Model çağırmaz.
 Bir sorun iki kontrolde sürerse bir kez mesaj atar, düzelince bir kez daha haber verir. Elle: `jarvis health`.

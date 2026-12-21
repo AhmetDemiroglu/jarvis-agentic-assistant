@@ -66,11 +66,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         registerStopKey()
     }
 
-    // Control+Option+J: Jarvis'i susturur. Uygulama onde olmasa da calisir, mikrofona bagli degildir.
+    // Command+J: Jarvis'i susturur ve uykuya gecirir. Uygulama onde olmasa da calisir, mikrofona bagli degildir.
     func registerStopKey() {
         var ref: EventHotKeyRef?
         let id = EventHotKeyID(signature: OSType(0x4A525653), id: 1)
-        RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(controlKey | optionKey), id, GetApplicationEventTarget(), 0, &ref)
+        RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(cmdKey), id, GetApplicationEventTarget(), 0, &ref)
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
             let port = ProcessInfo.processInfo.environment["JARVIS_HUD_PORT"] ?? "7733"

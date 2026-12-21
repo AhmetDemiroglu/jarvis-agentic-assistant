@@ -585,7 +585,8 @@ def barge_check():
     if stop_requested():
         if DUX is not None:
             DUX.stop()
-        log("susturuldu: kisayol ya da arayuz")
+        log("susturuldu: kisayol ya da arayuz, uykuya gecildi")
+        _barge["stopped"] = True       # soz kesilir ve sohbet penceresi kapanir: yeniden konusmak icin adiyla seslenilir
         raise BargeIn([])
     need, thr = int(cfg.get("barge_frames", 4)), float(cfg.get("barge_threshold", 0.6))
     if DUX is None:
@@ -1995,6 +1996,9 @@ def main():
             wake.reset()
             vad.reset_states()
             awake_until = time.time() + float(cfg.get("followup_seconds", 12))
+            if _barge.pop("stopped", False):
+                awake_until, was_awake = 0.0, False
+                publish("idle", 0.0, force=True, heard="", reply="")
 
 
 if __name__ == "__main__":
