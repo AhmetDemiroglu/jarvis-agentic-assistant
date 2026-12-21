@@ -1801,6 +1801,7 @@ def main():
     awake_until, last_cfg, eye_proc = 0.0, 0.0, None
     pre, seg, speech_n, silence_n, wake_peak = [], [], 0, 0, 0.0
     spec, spec_id, spec_n, t_speech, was_awake = {"busy": False, "res": None}, 0, 0, 0.0, False
+    barged_at = 0.0      # kullanici Jarvis'in sozunu sesle kestiyse o an: ardindan gelen soz Jarvis'e soylenmistir
     fx = (lambda *a, **k: None) if test_wav else sfx.play
     duplex_on, last_prov = bool(cfg.get("duplex")), ""
     from jarvis import meeting
@@ -1836,6 +1837,7 @@ def main():
                     if isinstance(synced, tuple):       # kayit sesle kapatildi: pencere acik, araya giren soz kaybolmaz
                         awake_until = time.time() + float(cfg.get("followup_seconds", 12))
                         if synced[1]:
+                            barged_at = time.time()
                             seg, speech_n, t_speech = list(synced[1]), len(synced[1]), time.time()
                             spec_id, spec_n, spec["res"] = spec_id + 1, 0, None
                 if rec.on or QUIET[0]:
@@ -1922,6 +1924,12 @@ def main():
                 continue  # Jarvis'e soylenmedi: hicbir yere gitmez
             query = strip_name(text)
             named = is_named(text, peak)
+            if barged_at and time.time() - barged_at < 20:
+                # Sozu kesen kisi devamini Jarvis'e soyluyor: ad aranmaz, "bana soylenmemis" diye susulmaz. Jarvis
+                # dinlemeye devam eder. Uyumasi icin acikca "uyu", "kapan" gibi bir soz gerekir.
+                # (21 Aralik: soz kesildikten sonraki cumle adsiz diye [SUS] ile karsilandi, pencere kapandi.)
+                named = True
+            barged_at = 0.0
             wake.reset()
             from jarvis import quiet as _quiet
             if is_sleep(query) and not _quiet.voice_intent(query):      # "sessiz moda gec" uyku degil, sessiz moddur
@@ -2052,6 +2060,7 @@ def main():
                 if carry:
                     # kullanici araya girdi: Jarvis sustu, son kareler yeni sozun basi. Isim gerekmeden dinlemeye devam.
                     log("soz kesildi: Jarvis sustu, dinliyor")
+                    barged_at = time.time()
                     publish("listening", 0.3, force=True)
                     wake.reset()
                     vad.reset_states()
