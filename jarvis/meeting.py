@@ -533,7 +533,7 @@ def stt_long(a, lang="tr", prompt="", url=STT_URL):
         cmd = ["curl", "-s", "--max-time", "600", url, "-F", "file=@" + path, "-F", "response_format=verbose_json",
                "-F", "temperature=0.0", "-F", "language=" + (lang or "tr")]
         if prompt:
-            cmd += ["--form-string", "prompt=" + prompt[-400:]]
+            cmd += ["--form-string", "prompt=" + prompt]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=620)
         segs = json.loads(r.stdout).get("segments") or []
         return [(float(s.get("start", 0)), float(s.get("end", 0)), str(s.get("text", ""))) for s in segs]
@@ -588,7 +588,9 @@ def retranscribe(mid, long_fn=None):
                 a, en = a[:take], en[:take // FRAME]
             thr = threshold(en, who, dict(floor))
             if _active(en, thr) >= 4:
-                segs = long_fn(a, c["language"], (str(c.get("prompt") or "") + " " + ctx).strip())
+                # Ipucu: once alan sozcukleri (ayardan, en fazla 300 karakter), sonra onceki parcanin son 150 karakteri.
+                # Sozcukler her parcada basta kalir: baglam uzadikca disari itilmez.
+                segs = long_fn(a, c["language"], (str(c.get("prompt") or "")[:300] + " " + ctx[-150:]).strip())
                 if segs is None:
                     return -1
                 for s, e, txt in sentences(segs):
