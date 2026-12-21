@@ -13,6 +13,27 @@ os.environ["JARVIS_HOME"] = HOME
 from jarvis import core, meeting  # noqa: E402
 
 
+def setUpModule():
+    """Gecici klasor her test modulunun basinda yeniden kurulur. Baska bir test JARVIS_HOME'u sildiginde (test_guard
+    siliyor) bu testler GERCEK ~/.jarvis klasorunde calisiyordu: gercek toplanti kayitlari siliniyor, gercek hatirlatma
+    listesine deneme kaydi ekleniyordu (21 Aralik'ta fark edildi). Artik ortam burada kurulur ve asagida dogrulanir."""
+    os.environ["JARVIS_HOME"] = HOME
+    os.environ["JARVIS_NOTIFY"] = "file"
+
+
+def tearDownModule():
+    os.environ.pop("JARVIS_HOME", None)
+    os.environ.pop("JARVIS_NOTIFY", None)
+    shutil.rmtree(HOME, ignore_errors=True)
+
+
+def wipe():
+    """Yalniz gecici klasorun icindeki toplanti kayitlarini siler. Gercek klasore asla dokunmaz."""
+    root = os.path.realpath(meeting.root())
+    assert root.startswith(os.path.realpath(HOME) + os.sep), "test gercek klasorde calisiyor: %s" % root
+    shutil.rmtree(root, ignore_errors=True)
+
+
 def tone(seconds, amp=6000):
     return array.array("h", (int(amp * math.sin(i * 0.3)) for i in range(int(seconds * meeting.RATE))))
 
@@ -22,6 +43,7 @@ def quiet(seconds):
 
 
 def make(mid, mic, sys_parts):
+    assert os.path.realpath(meeting.root()).startswith(os.path.realpath(HOME) + os.sep), "test gercek klasorde calisiyor"
     d = os.path.join(meeting.root(), mid)
     os.makedirs(d, exist_ok=True)
     parts = []
@@ -71,7 +93,7 @@ class Window(unittest.TestCase):
 
 class Transcript(unittest.TestCase):
     def tearDown(self):
-        shutil.rmtree(meeting.root(), ignore_errors=True)
+        wipe()
 
     def test_iki_iz_zaman_sirasiyla_ve_konusmaciyla_yazilir(self):
         make("m1", quiet(1) + tone(3) + quiet(20), [(0.0, quiet(8) + tone(4) + quiet(5))])
@@ -152,7 +174,7 @@ class Speakers(unittest.TestCase):
         make("o1", quiet(1) + tone(8) + quiet(1.5) + tone(3) + quiet(10), [])
         said = iter(["Teslim tarihini konuşalım. Bence cuma uygun.", "Kurulumu ben yaparım."])
         meeting.transcribe_pending("o1", final=True, stt_fn=lambda a, lang: next(said))
-        self.addCleanup(shutil.rmtree, meeting.root(), True)
+        self.addCleanup(wipe)
         self.addCleanup(lambda: os.path.exists(meeting.VOICE) and os.unlink(meeting.VOICE))
         os.makedirs(os.path.dirname(meeting.VOICE), exist_ok=True)
 
@@ -193,13 +215,50 @@ class Speakers(unittest.TestCase):
         self.assertEqual(meeting.text("o1").count("Konuşma:"), 2)
 
 
+class SecondPass(unittest.TestCase):
+    """Kayit sonu ikinci gecis: butun konusma baglamiyla yeniden dokulur, canli dokum saklanir."""
+
+    def setUp(self):
+        make("p1", quiet(1) + tone(6) + quiet(4) + tone(3) + quiet(6), [(0.0, quiet(12) + tone(4) + quiet(4))])
+        said = iter(["Örnek sipariş.", "Kusura korkmayın.", "Tamam."])
+        meeting.transcribe_pending("p1", final=True, stt_fn=lambda a, lang: next(said))
+        self.addCleanup(wipe)
+
+    def test_butun_dokum_canlinin_yerini_alir_ve_sessiz_yerdeki_metin_atilir(self):
+        calls = []
+
+        def long_fn(a, lang, prompt):
+            calls.append(prompt)
+            if len(calls) == 1:      # karsi taraf izi
+                return [(12.0, 16.0, "Örnek sipariş cuma teslim edilecek."), (17.0, 19.0, "Altyazı M.K.")]
+            return [(1.0, 7.0, "Kusura bakmayın, hat koptu."), (7.5, 10.5, "İzlediğiniz için teşekkür ederim."),
+                    (11.0, 14.0, "Tamam, dinliyorum.")]
+        self.assertEqual(meeting.retranscribe("p1", long_fn=long_fn), 3)
+        rows = meeting.lines("p1")
+        self.assertEqual([(r["who"], r["text"]) for r in rows],
+                         [("ben", "Kusura bakmayın, hat koptu."), ("ben", "Tamam, dinliyorum."), ("karsi", "Örnek sipariş cuma teslim edilecek.")])
+        self.assertTrue(os.path.exists(os.path.join(meeting.root(), "p1", "transcript.canli.jsonl")))
+
+    def test_ikinci_gecis_basarisizsa_canli_dokum_kalir(self):
+        before = meeting.text("p1")
+        self.assertEqual(meeting.retranscribe("p1", long_fn=lambda a, lang, prompt: None), -1)
+        self.assertEqual(meeting.text("p1"), before)
+
+    def test_kapatma_sozu_ikinci_geciste_de_dokume_girmez(self):
+        fn = lambda a, lang, prompt: [(1.0, 7.0, "Teslimi konuşalım."), (11.0, 14.0, "Jarvis, toplantı bitti.")] if len(a) else []   # noqa: E731
+        make("p2", quiet(1) + tone(6) + quiet(4) + tone(3) + quiet(6), [])
+        meeting.transcribe_pending("p2", final=True, stt_fn=lambda a, lang: "x y z")
+        self.assertEqual(meeting.retranscribe("p2", long_fn=fn), 1)
+        self.assertEqual(meeting.meta("p2").get("off_at"), [11.0, 14.0])
+
+
 class Actions(unittest.TestCase):
     SUMM = ("Teslim tarihi görüşmesi\n**Özet:** Kısa özet.\n**Kararlar:**\n- Teslim cuma\n**Yapılacaklar:**\n"
             "- Deniz: rapor ekranını kontrol et\n- Kurulumu salı başlat\n**Açık kalanlar:**\n- Bütçe belli değil")
 
     def setUp(self):
         make("a1", quiet(5), [])
-        self.addCleanup(shutil.rmtree, meeting.root(), True)
+        self.addCleanup(wipe)
 
     def test_yalniz_yapilacaklar_bolumu_alinir(self):
         self.assertEqual(meeting.parse_actions(self.SUMM), ["Deniz: rapor ekranını kontrol et", "Kurulumu salı başlat"])

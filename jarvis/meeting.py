@@ -503,6 +503,100 @@ def transcribe_pending(mid, final=False, stt_fn=None, budget=25.0):
     return -1 if heard_off else added
 
 
+# ----------------------------------------------------------------- ikinci gecis (kayit bittikten sonra)
+
+CHUNK_S = 240          # ikinci geciste bir seferde dokulen en uzun parca (saniye)
+
+
+def stt_long(a, lang="tr", prompt="", url=STT_URL):
+    """Uzun bir parcayi zaman damgali cumlelere doker. Donus: [(baslangic_sn, bitis_sn, metin), ...], hata olursa None."""
+    if not len(a):
+        return []
+    peak = max(max(a), -min(a)) or 1
+    gain = min(30.0, 0.9 * 32767 / peak)
+    b = array.array("h", (int(v * gain) for v in a)) if gain > 1.15 else a
+    fd, path = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(RATE)
+            w.writeframes(b.tobytes())
+        cmd = ["curl", "-s", "--max-time", "600", url, "-F", "file=@" + path, "-F", "response_format=verbose_json",
+               "-F", "temperature=0.0", "-F", "language=" + (lang or "tr")]
+        if prompt:
+            cmd += ["--form-string", "prompt=" + prompt[-400:]]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=620)
+        segs = json.loads(r.stdout).get("segments") or []
+        return [(float(s.get("start", 0)), float(s.get("end", 0)), " ".join(str(s.get("text", "")).split())) for s in segs]
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        os.unlink(path)
+
+
+def retranscribe(mid, long_fn=None):
+    """Kayit bitince konusmayi butun olarak yeniden doker. Canli dokum 0,8 saniyelik duraklamalarda kesilen kisa parcalari
+    tek tek, baglamsiz doker: ayni kayitta "kusura bakmayin" canli dokumde "kusura korkmayin" cikti, butun dokumde dogru.
+    Burada ses dort dakikalik parcalarla, onceki parcanin sonu baglam verilerek dokulur. Basarisiz olursa canli dokum kalir.
+    Donus: yazilan satir sayisi, yapilamadiysa -1."""
+    long_fn = long_fn or stt_long
+    d = _dir(mid)
+    m = meta(mid)
+    started = float(m.get("started") or 0)
+    c = conf()
+    floor = {"mic_floor": (core.read_json(os.path.join(d, "pos.json"), {}) or {}).get("mic_floor")}
+    rows = []
+    for who, path, off in sorted(_tracks(mid), key=lambda t: t[0] != "karsi"):
+        total, p, ctx = _size(path), int(max(0.0, -off) * RATE), ""
+        while p < total:
+            take = min(total - p, RATE * CHUNK_S)
+            a = _samples(path, p, take)
+            en = energies(a)
+            if take == RATE * CHUNK_S and len(en) > 200:       # parca sonu: son 15 saniyenin en sessiz yerinde kesilir
+                tail = en[-150:]
+                take = (len(en) - 150 + tail.index(min(tail))) * FRAME
+                a, en = a[:take], en[:take // FRAME]
+            thr = threshold(en, who, dict(floor))
+            if _active(en, thr) >= 4:
+                segs = long_fn(a, c["language"], (str(c.get("prompt") or "") + " " + ctx).strip())
+                if segs is None:
+                    return -1
+                for s, e, txt in segs:
+                    span = en[int(s * 10):int(e * 10) + 1]
+                    if junk(txt) or _active(span, thr) < 3:      # sessiz yerde uretilen metin uydurmadir
+                        continue
+                    t0 = off + p / float(RATE) + s
+                    rows.append({"t": round(t0, 1), "d": round(max(0.1, e - s), 1), "who": who, "text": txt,
+                                 "ts": round(started + t0, 1), "_en": span, "_thr": thr})
+                    ctx = (ctx + " " + txt)[-300:]
+            p += max(take, FRAME)
+    out, off_at = [], m.get("off_at")
+    for r in sorted(rows, key=lambda r: r["t"]):
+        en, thr = r.pop("_en"), r.pop("_thr")
+        if r["who"] == "ben":
+            t0, t1 = r["t"], r["t"] + r["d"]
+            if _sys_overlap(mid, t0, t1, en, thr) > 0.3 and is_echo(r["text"], out + [x for x in rows if x.get("who") == "karsi"], t0, t1):
+                continue                                         # hoparlorden mikrofona giren karsi taraf
+            if NAME_RE.search(r["text"]) and voice_intent(NAME_RE.sub(" ", r["text"])) == "off":
+                off_at = off_at or [round(t0, 1), round(t1, 1)]   # kapatma sozu dokume yazilmaz
+                continue
+        out.append(r)
+    if not out and lines(mid):
+        return -1                  # ikinci gecis hicbir sey bulamadiysa canli dokum daha guvenilirdir
+    tr = os.path.join(d, "transcript.jsonl")
+    if os.path.exists(tr):
+        os.replace(tr, os.path.join(d, "transcript.canli.jsonl"))       # canli dokum saklanir
+    for r in out:
+        core.append_jsonl(tr, r)
+    if off_at and not m.get("off_at"):
+        m = meta(mid)
+        m["off_at"] = off_at
+        _save_meta(mid, m)
+    return len(out)
+
+
 # ----------------------------------------------------------------- kayit (dinleyici surecinde calisir)
 
 class Recorder:
@@ -915,6 +1009,11 @@ def finish(mid):
         transcribe_pending(mid, final=True)
     except Exception as e:  # noqa: BLE001
         core.event("meeting", "Dokum tamamlanamadi: %s" % type(e).__name__)
+    if conf().get("second_pass", True):
+        try:
+            retranscribe(mid)
+        except Exception as e:  # noqa: BLE001
+            core.event("meeting", "Ikinci gecis yapilamadi: %s" % type(e).__name__)
     people = 0
     try:
         people = label_speakers(mid)

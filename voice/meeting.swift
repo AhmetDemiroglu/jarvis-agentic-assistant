@@ -208,7 +208,18 @@ AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &ou
 }
 let timer = DispatchSource.makeTimerSource(queue: .main)
 timer.schedule(deadline: .now() + 1, repeating: 1)
+var firstRate: Float64 = 0
 timer.setEventHandler {
+    // Cikis aygitinin hizi degistiyse (kulaklik gorusme moduna gecti ya da cikti) bu akis sessizlige duser:
+    // temiz cikilir, ust surec yeni parcayla ve yeni hizla yeniden baslatir.
+    var r: Float64 = 0
+    var rsize = UInt32(MemoryLayout<Float64>.size)
+    var raddr = addr(kAudioDevicePropertyNominalSampleRate)
+    AudioObjectGetPropertyData(outDev, &raddr, 0, nil, &rsize, &r)
+    if firstRate == 0 { firstRate = r } else if r > 0 && r != firstRate {
+        say("err cikis hizi degisti \(Int(firstRate)) -> \(Int(r))")
+        finish(4)
+    }
     lock.lock()
     let v = count > 0 ? (sumSq / Double(count)).squareRoot() : 0
     sumSq = 0

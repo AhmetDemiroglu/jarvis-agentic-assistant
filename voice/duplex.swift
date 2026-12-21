@@ -42,11 +42,31 @@ if CommandLine.arguments.contains("--watch") {
         if AudioObjectGetPropertyData(dev, &s, 0, nil, &size, &src) == noErr, src == 0x6864706E { return "kulaklik" }   // 'hdpn'
         return "hoparlor"
     }
-    func report() {
-        let o = current(kAudioHardwarePropertyDefaultOutputDevice)
-        print("dev \(current(kAudioHardwarePropertyDefaultInputDevice)) \(o) \(kind(o))")
-        fflush(stdout)
+    func rate(_ dev: AudioObjectID) -> Int {
+        var r: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
+        var a = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &r)
+        return Int(r)
     }
+    // Aygit ayni kalip hizi degisebilir: Bluetooth kulaklik, bir gorusme baslayinca muzik modundan (48 kHz) gorusme
+    // moduna (16 kHz) gecer. Acik akislar o anda sessizlige duser (21 Aralik: 3 dakikalik kaydin 20. saniyesinden sonrasi
+    // sifirdi). Hiz da satira yazilir ve saniyede bir yoklanir: degisince dinleyici akislari yeniden acar.
+    var last = ""
+    func report() {
+        let i = current(kAudioHardwarePropertyDefaultInputDevice)
+        let o = current(kAudioHardwarePropertyDefaultOutputDevice)
+        let line = "dev \(i) \(o) \(kind(o)) \(rate(i)) \(rate(o))"
+        if line != last {
+            last = line
+            print(line)
+            fflush(stdout)
+        }
+    }
+    let poll = DispatchSource.makeTimerSource(queue: .main)
+    poll.schedule(deadline: .now() + 1, repeating: 1)
+    poll.setEventHandler { report() }
+    poll.resume()
     for sel in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
         var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &a, .main) { _, _ in report() }

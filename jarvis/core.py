@@ -30,7 +30,7 @@ DEFAULT_CONFIG = {
               "early_end": True, "sfx": True, "sfx_volume": 0.3, "elevenlabs_model": "eleven_flash_v2_5"},
     "hud": {"enabled": True, "port": 7733},
     # Toplanti modu: dokum dili (tr, en, auto), kayit sonu ozet, sesin saklanmasi, sessizlikte hatirlatma ve kendiliginden kapanma.
-    "meeting": {"language": "tr", "summary": True, "keep_audio": True, "remind_minutes": 30, "auto_stop_silence_minutes": 180},
+    "meeting": {"language": "tr", "second_pass": True, "prompt": "", "summary": True, "keep_audio": True, "remind_minutes": 30, "auto_stop_silence_minutes": 180},
     # Gemini ses fiyati, 1 milyon token basina USD. Kaynak: aistudio.google.com/docs/pricing (20 Aralik 2026'da okundu).
     # Ses cikisi saniyede 25 token sayilir. 1 Ocak 2027'den itibaren fiyatlar iki katina cikiyor ("y2027").
     # Chirp 3 HD aylik ucretsiz karakter. Kaynak: cloud.google.com/text-to-speech/pricing (20 Aralik 2026).
