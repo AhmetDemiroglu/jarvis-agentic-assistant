@@ -124,8 +124,8 @@ def turn_on(title="", by="", wait=8.0):
     while time.time() - t0 < wait:
         st = state()
         if st.get("rec"):
-            return ("Toplantı kaydı başladı: iki taraf da alınıyor." if st.get("sys") else
-                    "Toplantı kaydı başladı ama yalnız senin sesin alınıyor: bilgisayarda çalan ses yakalanamadı.")
+            return ("Toplantı kaydı başladı." if st.get("sys") else
+                    "Toplantı kaydı başladı. Yalnız mikrofon alınıyor: bilgisayardaki ses yakalanamadı.")
         time.sleep(0.25)
     request(False, by="zaman asimi")
     return "Kayıt başlamadı: dinleyici %d saniyede cevap vermedi (o an konuşuyor olabilir). Birazdan yeniden dene." % int(wait)
@@ -531,7 +531,11 @@ class Recorder:
     def _events(self, proc, part):
         for raw in proc.stderr:
             line = raw.decode("utf-8", "ignore").strip()
-            if line.startswith("start "):
+            if line == "ready":
+                # Yardimci kuruldu ve dinliyor. Ilk ses parcasi ("start") Bluetooth kulaklikta ancak bir sey calinca
+                # gelir (olcum: 4 sn sonra): o yuzden "hazir" olmasi yeterli sayilir, kayit eksik denmez.
+                self.sys_ok, self.sys_seen = True, time.time()
+            elif line.startswith("start "):
                 part["t0"] = float(line.split()[1])
                 with self.lock:
                     m = meta(self.id)

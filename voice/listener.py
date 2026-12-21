@@ -1455,6 +1455,13 @@ def meeting_start_by_voice(rec, stream):
 SPEC_FRAMES = 5    # 0.40 sn sessizlik: erken tanima denemesi baslar (tanima ~0.6 sn surer: konusma surerse deneme atilir)
 
 
+def looped(text):
+    """Konusma tanima, gurultude ayni kisa cumleyi art arda uydurabiliyor ("Jarvis, bu arada." bes kez, 21 Aralik).
+    Ayni cumle uc ya da daha cok kez tekrarlaniyorsa gercek soz degildir."""
+    parts = [_plain(p) for p in re.split(r"[.!?…]+", text) if _plain(p)]
+    return len(parts) >= 3 and len(set(parts)) == 1
+
+
 def is_named(text, peak=0.0):
     low = text.lower()
     extra = [n.strip().lower() for n in str(cfg.get("names", "")).split(",") if n.strip()]
@@ -1468,7 +1475,8 @@ def strip_name(text):
     return query
 
 
-SLEEP_RE = re.compile(r"\b(uyu|uyuyabilirsin|uykuya (gec|dal|don)|git uyu|dinleme(yi)? (birak|kes)|beni dinleme|sessize gec|sessiz ol)\b")
+SLEEP_RE = re.compile(r"\b(uyu|uyuyabilirsin|uykuya (gec|dal|don)\w*|git uyu|dinleme(yi)? (birak|kes)\w*|beni dinleme|sessize gec|sessiz ol"
+                      r"|kapan|kapanabilirsin|kapatabilirsin|iyi geceler)\b")
 HUSH_RE = re.compile(r"^(tamam )?(sus|sus artik|yeter|yeter artik|tamam yeter|kes|kes artik|dur|tamam dur|kapat)( jarvis)?$")
 
 
@@ -1482,8 +1490,15 @@ def _plain(text):
 def is_sleep(query):
     """'Uykuya gec', 'sus', 'dinlemeyi birak' gibi kisa bir kapatma sozu mu? Model cagrilmadan, aninda uygulanir."""
     t = _plain(query)
-    n = len(t.split())
-    return bool(n and ((n <= 7 and SLEEP_RE.search(t)) or HUSH_RE.match(t)))
+    words = t.split()
+    n = len(words)
+    if not n:
+        return False
+    if (n <= 7 and SLEEP_RE.search(t)) or HUSH_RE.match(t):
+        return True
+    # Uzun cumlenin SONUNDA soylenen kapatma sozu de uygulanir ("... tamam super, sorun yok, uyuyabilirsin, uyu"):
+    # kullanici once baska bir sey soyleyip sonra uyutur. Cumlenin ortasinda gecen "uyu" sayilmaz.
+    return n <= 30 and bool(SLEEP_RE.search(" ".join(words[-4:])))
 
 
 def ready_early(text, awake, peak):
@@ -1849,7 +1864,7 @@ def main():
             low = text.lower()
             if cfg.get("debug"):
                 log("parca: %.1f sn, sesli kare %d, uyandirma %.2f, metin uzunlugu %d" % (len(audio) / RATE, n_speech, peak, len(text)))
-            if len(text) < 2 or any(j in low for j in JUNK):
+            if len(text) < 2 or any(j in low for j in JUNK) or looped(text):
                 continue
             if not (is_named(text, peak) or awake):
                 continue  # Jarvis'e soylenmedi: hicbir yere gitmez

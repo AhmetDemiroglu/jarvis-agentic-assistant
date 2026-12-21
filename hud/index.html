@@ -22,6 +22,8 @@
   #link { color: var(--red); font-size: 10px; letter-spacing: .18em; }
   #rec { display: none; position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 6; align-items: center; gap: 9px; padding: 7px 14px; border: 1px solid rgba(255,90,90,.45); border-radius: 999px; background: rgba(20,6,8,.6); color: #ffb3b3; font-size: 11px; letter-spacing: .16em; cursor: pointer; }
   #rec.on { display: flex; }
+  #toast { display: none; position: fixed; top: 62px; left: 50%; transform: translateX(-50%); z-index: 6; max-width: min(560px, 80vw); padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; background: rgba(4,10,13,.92); color: var(--ink); font-size: 12px; line-height: 1.5; text-align: center; }
+  #toast.on { display: block; }
   #chat { display: none; position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); width: min(720px, 86vw); z-index: 5; }
   body.quiet #chat { display: block; }
   body.quiet .voice { display: none; }
@@ -346,6 +348,7 @@
   <div id="en_hint"></div>
   <button class="btn" id="en_close" style="flex:0 0 auto;padding:10px 26px">KAPAT</button>
 </div>
+<div id="toast" role="status"></div>
 <button id="rec" title="Kaydı kapat"><i></i><span id="rec_t"></span></button>
 <div id="chat"><div id="chat_log"></div><input id="chat_in" type="text" maxlength="1200" autocomplete="off" placeholder="Jarvis'e sessizce yaz, Enter ile gönder"></div>
 <div class="voice">
@@ -417,7 +420,9 @@ addEventListener("mousemove", () => { document.body.classList.add("ui"); clearTi
 
 /* ---------- ses durumu ---------- */
 const V = {state: "off", level: 0, target: 0};
-let linkHold = 0;   // ust cubuktaki kisa uyari bu ana kadar silinmez
+let linkHold = 0, toastT = 0;
+// Kisa bilgi kutusu: ust cubugun altinda, ortada. Dugmelerin ve kayit gostergesinin ustune binmez, 6 saniyede kapanir.
+function toast(text) { const t = $("toast"); t.textContent = text; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 6000); }
 let UIV = 0;   // sayfanin yuklendigi arayuz surumu: sunucudaki dosya degisirse pencere kendini yeniler
 const COLOR = {off: [70,110,120], idle: [79,227,208], listening: [130,225,255], thinking: [182,156,255], speaking: [255,190,92]};
 async function vtick() {
@@ -628,7 +633,7 @@ $("b_meet").onclick = async () => {      // tek tus: kaydi baslatir ya da kapati
   const b = $("b_meet"); b.classList.add("wait");
   const r = await post("/api/meeting", {on: !b.classList.contains("on")});
   b.classList.remove("wait");
-  if (r.j.msg && !/başladı: iki|kapatılıyor/.test(r.j.msg)) { linkHold = Date.now() + 7000; $("link").textContent = r.j.msg.slice(0, 90); }
+  if (r.j.msg) toast(r.j.msg);
   vtick();
 };
 $("a_keep_awake").onclick = () => tog("a_keep_awake", !$("a_keep_awake").dataset.on);
