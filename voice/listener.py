@@ -538,20 +538,50 @@ class Duplex:
         return False
 
 
+MIC = None                 # acik mikrofon (Mic): yedek ses yolunda soz kesme mikrofonu buradan okur
+ECHO = None                # yazilimla yanki ayiklama (voice/echo.py): macOS ses isleme katmani calismadiginda kullanilir
+
+
+def soft_echo():
+    global ECHO
+    if ECHO is None:
+        from echo import SoftEcho
+        ECHO = SoftEcho(margin=float(cfg.get("barge_margin", 3.0)))
+    return ECHO
+
+
+def soft_on():
+    """Yedek ses yolunda (Mac hoparloru, Bluetooth kulaklik) soz kesme yazilimla yapilir."""
+    return DUX is None and isinstance(MIC, Mic) and bool(cfg.get("barge_soft", True))
+
+
 def barge_reset():
     _barge["n"], _barge["frames"] = 0, []
     if DUX is not None:
         DUX.drain()
-        if _barge["vad"] is not None:
-            _barge["vad"].reset_states()
+    if _barge["vad"] is not None:
+        _barge["vad"].reset_states()
 
 
 def barge_check():
     """Jarvis konusurken mikrofona bakar. Yanki giderici Jarvis'in sesini sildigi icin kalan konusma kullanicinindir.
     Ust uste yeterince konusma karesi gelirse calan ses kesilir ve BargeIn firlatilir (son kareler yeni sozun basidir)."""
-    if DUX is None or not _barge["on"]:
+    if not _barge["on"]:
         return
     need, thr = int(cfg.get("barge_frames", 4)), float(cfg.get("barge_threshold", 0.6))
+    if DUX is None:
+        # Yedek yol: yalniz kendi cikis akisimiz acikken (calinan ses biliniyorken) bakilir. Kalan ses hem yuksek
+        # hem konusma ise sayilir: Jarvis'in sizan kendi sesi "yuksek" sayilmaz (voice/echo.py).
+        if not _barge.get("soft") or not soft_on():
+            return
+        for f, loud in soft_echo().push_mic(MIC.poll16()):
+            _barge["frames"] = (_barge["frames"] + [f])[-(need + 6):]
+            _barge["n"] = _barge["n"] + 1 if (loud and _barge["vad"].predict(f, frame_size=640) > thr) else 0
+            if _barge["n"] >= need:
+                frames = list(_barge["frames"])
+                _barge["n"], _barge["frames"] = 0, []
+                raise BargeIn(frames)
+        return
     for f in DUX.poll():
         _barge["frames"] = (_barge["frames"] + [f])[-(need + 6):]
         _barge["n"] = _barge["n"] + 1 if _barge["vad"].predict(f, frame_size=640) > thr else 0
@@ -571,10 +601,21 @@ class Out:
         if DUX is None:
             self.s = sd.OutputStream(samplerate=24000, channels=1, dtype="int16")
             self.s.__enter__()
+            self.soft = _barge["on"] and soft_on()
+            if self.soft:
+                # Her cikis akisinda mikrofon ve yanki ayiklayici ayni andan baslar: ikisi ornek sayisiyla hizali kalir.
+                MIC.drain()
+                soft_echo().begin()
+                _barge["soft"] = True
         return self
 
     def write(self, part):
         if DUX is None:
+            if self.soft:
+                soft_echo().push_ref(part, self.sent == 0)
+                self.sent += len(part)
+                self.s.write(part)
+                return barge_check()
             return self.s.write(part)
         if self.t0 is None:
             # Ses uretilirken (2 sn kadar) biriken ortam sesi "araya girdi" sayilmasin: soz kesme ilk heceyle baslar.
@@ -590,7 +631,13 @@ class Out:
         barge_check()
 
     def __exit__(self, kind, *a):
-        if DUX is None:
+        if self.s is not None:
+            _barge["soft"] = False
+            if kind is not None:
+                try:
+                    self.s.abort()         # soz kesildi: tampondaki ses calinmadan durur
+                except Exception:  # noqa: BLE001
+                    pass
             return self.s.__exit__(kind, *a)
         if kind is None:
             end = time.time() + 30
@@ -1519,6 +1566,9 @@ class Mic:
         s = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="float32", blocksize=CHUNK * DECIM)
         s.start()
         self.b = s
+        _barge["vad"] = _barge["vad"] or VAD()
+        if ECHO is not None:
+            ECHO.forget()          # aygit degismis olabilir: oda ve gecikme icin ogrenilen suzgec gecersiz
         core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": False})
         if cfg.get("duplex"):
             self._plan(reset=not duplex)
@@ -1590,6 +1640,19 @@ class Mic:
         except Exception:  # noqa: BLE001
             pass
 
+    def poll16(self):
+        """Duz akista o ana kadar birikmis sesi beklemeden verir (16 kHz). Jarvis konusurken soz kesme buradan dinler."""
+        try:
+            n = self.b.read_available
+            n -= n % DECIM
+            if n <= 0:
+                return np.zeros(0, dtype=np.int16)
+            data, _ = self.b.read(n)
+            x = data[:, 0].reshape(-1, DECIM).mean(axis=1) * float(cfg.get("mic_gain", 4.0))
+            return (np.clip(x, -1.0, 1.0) * 32767).astype(np.int16)
+        except Exception:  # noqa: BLE001
+            return np.zeros(0, dtype=np.int16)
+
     def __enter__(self):
         return self
 
@@ -1621,8 +1684,9 @@ def open_mic():
                  " (izin penceresi acik olabilir ya da coreaudiod takili)")
 
     threading.Thread(target=watch, daemon=True).start()
+    global MIC
     try:
-        mic = Mic()
+        mic = MIC = Mic()
     except Exception as e:  # noqa: BLE001
         done.set()
         fail("mikrofon acilamadi (%s)" % (str(e).strip().splitlines()[0][:120] or type(e).__name__))
