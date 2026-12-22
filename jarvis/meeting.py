@@ -354,7 +354,7 @@ def threshold(en, who, pos=None):
     pos = pos if pos is not None else {}
     old = float(pos.get("mic_floor") or 0)
     floor = min(old * 1.03, now) if old else now      # yavasca yukselebilir: oda gurultusu artarsa uyum saglar
-    pos["mic_floor"] = round(max(floor, 1.0), 1)
+    pos["mic_floor"] = round(max(floor, 1.0), 3)      # tek ondalik, 1.0'a dusen tabanin yuzde 3'luk artisini yutuyordu
     return max(90.0, floor * 3.0)      # mikrofon izi hamdir (kazancsiz): konusma birkac yuz duzeyinde olabilir
 
 
@@ -379,6 +379,11 @@ def next_window(en, thr, final, pause=8, longest=280, least=4):
             return start, cut, cut
     if final:
         return (start, n, n) if _active(en[start:], thr) >= least else (0, 0, n)
+    if start >= 100:
+        # Konusma pencerenin sonuna kadar suruyor ve 28 saniyelik kesme noktasi pencereye sigmiyor (bastaki sessizlik
+        # uzun). Bastaki sessizlik tuketilir: sonraki pencere konusmayla baslar ve kesilebilir. Tuketilmezse ayni
+        # pencere her seferinde yeniden okunur, o izin canli dokumu kalici olarak durur.
+        return (0, 0, start)
     return None
 
 
@@ -478,19 +483,24 @@ def transcribe_pending(mid, final=False, stt_fn=None, budget=25.0):
     lang = conf()["language"]
     started = float(meta(mid).get("started") or 0)
     added, t_end, heard_off = 0, time.time() + budget, False
-    for who, path, off in sorted(_tracks(mid), key=lambda t: t[0] != "karsi"):     # once karsi taraf: yanki ayiklamasi ona bakar
+    tracks = _tracks(mid)
+    last_sys = next((os.path.basename(p_) for w_, p_, _ in reversed(tracks) if w_ == "karsi"), None)
+    for who, path, off in sorted(tracks, key=lambda t: t[0] != "karsi"):     # once karsi taraf: yanki ayiklamasi ona bakar
         key = os.path.basename(path)
+        # Yardimcisi kapanmis eski parca artik buyumez (kulaklik mod degistirince yeni parca acilir): sonu beklenmez.
+        # Beklenirse o parcayla cakisan mikrofon sozu, sesle kapatma komutu dahil, canli dokumde hic ilerlemez.
+        fin = final or (who == "karsi" and key != last_sys)
         p = max(int(pos.get(key, 0)), int(max(0.0, -off) * RATE))     # kayit baslamadan onceki ses atlanir
         while time.time() < t_end or final:
             avail = _size(path) - p
-            if avail < FRAME * 12 and not final:
+            if avail < FRAME * 12 and not fin:
                 break
             a = _samples(path, p, min(avail, RATE * 40))
             en = energies(a)
             if not en:
                 break
             thr = threshold(en, who, pos)
-            win = next_window(en, thr, final and avail <= RATE * 40)
+            win = next_window(en, thr, fin and avail <= RATE * 40)
             if win is None:
                 break
             s, e, used = win
@@ -651,6 +661,7 @@ class Recorder:
         self.levels = []                  # (zaman, sistem sesi duzeyi): son 2 dakika
         self.last_line, self.reminded, self.worker = 0.0, 0, None
         self.mic_heard, self.sys_heard, self.live_t = 0.0, 0.0, 0.0
+        self.stale = False                # kayit acikken Mac uyudu: bosluk doldurulmaz, kayit kapatilir
         self.lock = threading.Lock()
 
     # --- sistem sesi yardimcisi
@@ -729,7 +740,7 @@ class Recorder:
         self.started = float(m["started"])
         self.mic = open(os.path.join(_dir(self.id), "mic.pcm"), "ab")
         self.mic_n = _size(os.path.join(_dir(self.id), "mic.pcm"))
-        self.on, self.last_line, self.reminded = True, time.time(), 0
+        self.on, self.last_line, self.reminded, self.stale = True, time.time(), 0, False
         self._publish()
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
@@ -745,8 +756,24 @@ class Recorder:
         if not self.on:
             return
         want = int((time.time() - self.started) * RATE) - len(frame)
-        if want - self.mic_n > RATE // 2:
-            self.mic.write(b"\0" * ((want - self.mic_n) * 2))
+        if self.stale:
+            return
+        gap = want - self.mic_n
+        if gap > RATE // 2:
+            limit = float(conf().get("auto_stop_silence_minutes") or 0) * 60
+            if limit and gap > RATE * limit:
+                # Bosluk, kendiliginden kapanma suresinden (varsayilan 3 saat) uzun: kayit acikken Mac uyudu. Kural zaten
+                # kapatacak. Bosluk dosyaya yazilmaz (bir gecelik uyku tek seferde gigabaytlarca sifir demekti), kayit son
+                # sesin oldugu yerde biter.
+                self.stale = True
+                self.log("toplanti: kayitta %d dakikalik bosluk (uyku), kayit kapatiliyor" % (gap // RATE // 60))
+                return
+            if gap > RATE * 60:
+                # Uzun bosluk bellekte uretilmez: dosya dogrudan uzatilir (diskte yer tutmayan bosluk). Hiza ayni kalir.
+                self.mic.flush()
+                os.ftruncate(self.mic.fileno(), want * 2)
+            else:
+                self.mic.write(b"\0" * (gap * 2))
             self.mic_n = want
         self.mic.write(frame.tobytes())
         self.mic_n += len(frame)
@@ -779,6 +806,8 @@ class Recorder:
         """Saniyede bir: yardimci olduyse yeniden acar, uzun sessizlikte hatirlatir. Donus: 'auto_stop' ya da None."""
         if not self.on:
             return None
+        if self.stale:
+            return "auto_stop"
         if time.time() - self.live_t >= 2:       # arayuz: iki izde de ses geliyor mu
             self.live_t = time.time()
             core.write_json(LIVE, {"ts": self.live_t, "mic": self.mic_heard, "sys": self.sys_heard})
@@ -810,7 +839,7 @@ class Recorder:
         except Exception:  # noqa: BLE001
             pass
         m = meta(self.id)
-        m["ended"] = time.time()
+        m["ended"] = (self.started + self.mic_n / float(RATE)) if self.stale else time.time()      # uykuda gecen sure toplanti degil
         _save_meta(self.id, m)
         st = state()
         st.update({"on": False, "rec": False})
@@ -963,7 +992,11 @@ def summarize(mid):
                 "Kimin soyledigini tahmin etme.\n")
     from . import cli
     data, err = cli.run_headless("brief", SUMMARY_PROMPT.replace("DOKUM:\n", note + "DOKUM:\n") + body, timeout=300, tools="", extra=["--strict-mcp-config"])
-    return ((data or {}).get("result") or "").strip()
+    if not data or data.get("is_error"):
+        # Hata metni (kota doldu, istem cok uzun) ozet sayilmaz: basliga, not dosyasina ve bildirime yazilmaz.
+        core.event("meeting", "Ozet cikarilamadi: %s" % str(err or (data or {}).get("result") or "bos cevap")[:160])
+        return ""
+    return (data.get("result") or "").strip()
 
 
 def parse_actions(summ):
@@ -1106,6 +1139,8 @@ def finish(mid):
             msg += "\nBilgisayardan ses gelmedi: yüz yüze toplantı sayıldı. Konuşmacılar ayrılmadı, satırlar \"Konuşma\" diye yazıldı."
     if summ:
         msg += "\n\n" + re.sub(r"\d{6,}", "[sayi]", summ)[:1600]
+    elif rows and conf()["summary"]:
+        msg += "\n(Özet çıkarılamadı, döküm hazır.)"
     acts = m.get("actions") or []
     if acts:
         # Is aklindan cikmadan kayda gecsin: tek soru, tek cevapla hatirlatmaya donusur.

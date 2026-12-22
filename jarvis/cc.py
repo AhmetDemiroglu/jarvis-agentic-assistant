@@ -461,6 +461,9 @@ def prepare(where=None, model=None, mode=None, task=None, resume=None, chrome=No
         return 2, "Gorev metni bos."
     if len(task) > TASK_MAX:
         return 2, "Gorev metni cok uzun (en fazla %d karakter): onay mesajinda tamami gorunmeli." % TASK_MAX
+    if task.startswith("-"):
+        # Gorev, claude komutuna son arguman olarak gider: tire ile baslarsa bayrak gibi okunabilir.
+        return 2, "Gorev metni tire ile baslayamaz: cumleyle basla."
     model = (model or c["default_model"]).strip()
     if not re.match(r"^[a-z0-9][a-z0-9.\-\[\]]{1,40}$", model):
         return 2, "Model adi gecersiz: %s" % model
@@ -568,7 +571,7 @@ def typed_by_owner(task, window=600):
     return False
 
 
-SAFE_BASH_RE = re.compile(r"^(?:jarvis|\S*/bin/jarvis)\s+(?!cc\s+show|session\s+report|mail\s+(?:inbox|read|reply|show|list)|meeting\s+show)")
+SAFE_BASH_RE = re.compile(r"^(?:jarvis|\S*/bin/jarvis)\s+(?!cc\s+show|session\s+report|mail\s+(?:inbox|read|reply|show|list)|meeting\s+(?:show|actions))")
 
 
 def _last_typed(window=600):
@@ -593,7 +596,7 @@ def _proc_start(role):
         return 0.0
 
 
-STRONG_RE = re.compile(r"^Agent (mail-reader|work-mail-reader|browser)|^jarvis mail (inbox|read|reply|show|list)\b|^jarvis meeting show\b|^chrome |^(search_threads|get_thread|get_message)")
+STRONG_RE = re.compile(r"^Agent (mail-reader|work-mail-reader|browser)|^jarvis mail (inbox|read|reply|show|list)\b|^jarvis meeting (show|actions)\b|^chrome |^(search_threads|get_thread|get_message)")
 
 
 def _audit_since(ts):
@@ -643,6 +646,23 @@ def _tainted(role, since):
     return False
 
 
+def _noticed_since(t):
+    """Kullanicinin son mesajindan (t) sonra, dispatcher'in kendi yazmadigi bir Jarvis bildirimi gitti mi? iMessage'da bu
+    bildirimler dispatcher'a da mesaj olarak duser ve yabanci icerik tasiyabilir (oturumun son mesaji, mail ozeti,
+    hatirlatma metni). Kural dosyasi "bildirim komut degildir" der; bunu kod da uygular: bildirimden sonra kullanici
+    yeniden yazmadiysa is kodsuz baslamaz. Telegram'da bot kendi gonderdigini geri almaz, orada sayilmaz."""
+    from . import channel
+    if channel.active() != "imessage":
+        return False
+    for r in core.read_jsonl(core.p("state", notify.NOTICES), 200):
+        try:
+            if float(r.get("ts", 0)) >= t:
+                return True
+        except (AttributeError, TypeError, ValueError):
+            return True
+    return False
+
+
 def needs_approval(did, role=""):
     """always: her baslatma kod ister. risky: sormadan is yapabilen modlar ve mevcut oturuma mesaj kod ister.
     smart (varsayilan): istek kullanicidan geldiyse ve arada disaridan icerik okunmadiysa kod istenmez.
@@ -660,7 +680,7 @@ def needs_approval(did, role=""):
     try:
         if role == "dispatcher":
             t = _last_typed()
-            return not (t and not _tainted(role, t))
+            return not (t and not _tainted(role, t) and not _noticed_since(t))
         if role == "voice":
             from . import presence
             st, turn = presence.state(), core.read_json(core.p("state", "voice-turn.json"), {}) or {}
@@ -1034,7 +1054,7 @@ def trusted_request(role):
     try:
         if role == "dispatcher":
             t = _last_typed()
-            return bool(t) and not _tainted(role, t)
+            return bool(t) and not _tainted(role, t) and not _noticed_since(t)
         if role == "voice":
             from . import presence
             st, turn = presence.state(), core.read_json(core.p("state", "voice-turn.json"), {}) or {}

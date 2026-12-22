@@ -42,7 +42,8 @@ def human_only(name):
 # ----------------------------------------------------------------- kurulum
 
 def plist(label, args, extra):
-    arg_xml = "".join("<string>%s</string>" % a for a in args)
+    from xml.sax.saxutils import escape      # yol icinde & ya da < gecerse dosya bozulmasin
+    arg_xml = "".join("<string>%s</string>" % escape(a) for a in args)
     return ('<?xml version="1.0" encoding="UTF-8"?>\n'
             '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
             '<plist version="1.0"><dict>\n<key>Label</key><string>%s</string>\n'
@@ -50,7 +51,8 @@ def plist(label, args, extra):
             '<key>EnvironmentVariables</key><dict><key>PATH</key><string>%s</string>'
             '<key>LANG</key><string>en_US.UTF-8</string></dict>\n'
             '<key>StandardOutPath</key><string>%s</string>\n<key>StandardErrorPath</key><string>%s</string>\n'
-            '</dict></plist>\n') % (label, arg_xml, extra, PATH, core.p("logs", "launchd.log"), core.p("logs", "launchd.log"))
+            '</dict></plist>\n') % (label, arg_xml, extra, escape(PATH), escape(core.p("logs", "launchd.log")),
+                                     escape(core.p("logs", "launchd.log")))
 
 
 def cal(hour, minute, weekdays=None):
@@ -308,7 +310,9 @@ def run_headless(role, prompt, model=None, extra=None, timeout=600, tools=None, 
         # Gorev metni kendi kendine yeter: dispatcher'in kural dosyasi (mesaj kanali, onay akisi) bu ise gerekmez, ~5 bin token.
         env_extra = dict({"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}, **(env_extra or {}))
     cmd = claude_args(model, **({"tools": tools} if tools is not None else {})) + [
-        "-p", prompt, "--output-format", "json", "--permission-prompts", "none", "--chrome"] + (extra or [])
+        "-p", prompt, "--output-format", "json", "--permission-prompts", "none",
+        # Aracsiz cagri (toplanti ozeti, profil) tarayiciyi da yuklemez: metin ne derse desin elinde arac olmaz.
+        "--no-chrome" if tools == "" else "--chrome"] + (extra or [])
     if core.owner_line() and "--append-system-prompt" not in cmd:
         cmd += ["--append-system-prompt", core.owner_line().strip()]
     t0 = core.now()
@@ -602,7 +606,10 @@ def cmd_meeting(args):
         out(meeting.list_text())
     elif sub_ == "show":
         def num(flag):
-            return float(rest[rest.index(flag) + 1]) if flag in rest and rest.index(flag) + 1 < len(rest) else None
+            try:
+                return float(rest[rest.index(flag) + 1]) if flag in rest and rest.index(flag) + 1 < len(rest) else None
+            except ValueError:
+                return None      # sayi olmayan dakika: aralik verilmemis sayilir, komut cokmez
         ref = rest[0] if rest and not rest[0].startswith("--") else "son"
         out(meeting.show(ref, num("--from"), num("--to")))
     elif sub_ == "export":

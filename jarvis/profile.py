@@ -25,6 +25,12 @@ MAX_PROFILE = 7000
 SECRET_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\b\d{7,}\b|(?i:password|parola|şifre|sifre|token|api[_ -]?key)\s*[:=]\s*\S+")
 
 
+def _secretive(name, body):
+    """Guard'in modele okutmadigi dosya (adi ya da icerigi kimlik bilgisi tasiyor) profil istemine de girmez."""
+    from . import guard
+    return bool(guard.KNOWLEDGE_BAD.search(name) or guard.KNOWLEDGE_SECRET.search(body))
+
+
 def path():
     return core.p("profile.md")
 
@@ -130,6 +136,8 @@ def build_prompt():
             if f == "MEMORY.md" or not f.endswith(".md"):
                 continue
             body = _read(os.path.join(mem, f), 2500)
+            if _secretive(f, body):
+                continue
             if re.search(r"(?m)^\s*type:\s*user\s*$", body[:400]):
                 parts.append("--- %s ---\n%s" % (f, scrub(body)))
     return "\n\n".join(parts)

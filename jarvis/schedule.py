@@ -33,7 +33,9 @@ def parse_when(text):
         return core.now() + int(m.group(1)) * {"m": 60, "h": 3600, "d": 86400}[m.group(2)]
     m = re.match(r"^(\d{1,2}):(\d{2})$", t)
     if m:
-        d = now.replace(hour=int(m.group(1)) % 24, minute=int(m.group(2)) % 60, second=0, microsecond=0)
+        if int(m.group(1)) > 23 or int(m.group(2)) > 59:
+            return None      # "25:70" sessizce 01:10 olmasin
+        d = now.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
         if d <= now:
             d += datetime.timedelta(days=1)
         return d.timestamp()

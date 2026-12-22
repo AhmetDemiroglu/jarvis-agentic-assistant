@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -96,6 +97,95 @@ class Window(unittest.TestCase):
     def test_uzun_konusma_28_saniyede_bolunur(self):
         s, e, used = meeting.next_window([500] * 400, 120, False)
         self.assertTrue(s == 0 and 220 <= e <= 280 and used == e)
+
+
+class Frame(array.array):
+    """Dinleyicinin mikrofon karesi numpy dizisidir: testte ayni uc islemi sunan duz dizi yeter."""
+
+    def max(self):
+        return max(self)
+
+    def min(self):
+        return min(self)
+
+
+class Denetim(unittest.TestCase):
+    """22 Aralik 2026 denetimi: canli dokumun takildigi iki durum ve kayit sinifinin uc kenar durumu."""
+
+    def tearDown(self):
+        wipe()
+
+    def test_uzun_sessizlikten_sonra_kesintisiz_konusma_canli_dokumu_durdurmaz(self):
+        # 40 saniyelik pencerenin ilk 12 saniyesinden fazlasi sessizse ve konusma pencerenin sonuna kadar suruyorsa
+        # parca hic secilemiyor, ayni pencere her seferinde yeniden okunuyordu: canli dokum o izde kalici olarak duruyordu.
+        self.assertEqual(meeting.next_window([0] * 200 + [500] * 200, 120, False), (0, 0, 197))
+        make("d1", quiet(15) + tone(60), [])
+        n = meeting.transcribe_pending("d1", stt_fn=lambda a, lang: "Kesintisiz uzun bir konuşma.", budget=5.0)
+        self.assertGreaterEqual(n, 1)
+
+    def test_kapanmis_karsi_taraf_parcasi_mikrofon_izini_bekletmez(self):
+        # Kulaklik mod degistirince yardimci yeniden baslar, yeni parca acilir. Eski parcanin sonu artik buyumez:
+        # "veri gelsin" diye beklenirse o parcayla cakisan mikrofon sozu (ve sesle kapatma komutu) hic dokulmez.
+        make("d2", quiet(2) + tone(4, 3000) + quiet(30), [(0.0, quiet(2) + tone(4)), (20.0, quiet(30))])
+        said = iter(["Teslim tarihini cuma yapalım.", "Bence salı daha uygun olur."])
+        n = meeting.transcribe_pending("d2", stt_fn=lambda a, lang: next(said), budget=5.0)
+        self.assertEqual(n, 2)
+        self.assertEqual(sorted(r["who"] for r in meeting.lines("d2")), ["ben", "karsi"])
+
+    def test_uykudan_sonra_saatlerce_sessizlik_yazilmaz_kayit_kapanir(self):
+        make("d3", quiet(1), [])
+        rec = meeting.Recorder()
+        rec.id, rec.started, rec.on, rec.mic_n = "d3", time.time() - 8 * 3600, True, meeting.RATE
+        rec.mic = open(os.path.join(meeting.root(), "d3", "mic.pcm"), "ab")
+        rec.last_line = time.time()
+        rec.feed(Frame("h", tone(0.04)))
+        rec.mic.flush()
+        self.assertLess(os.path.getsize(os.path.join(meeting.root(), "d3", "mic.pcm")), 10 * 1024 * 1024, "8 saatlik bosluk dosyaya yazilmamali")
+        self.assertEqual(rec.tick(), "auto_stop")
+        rec.worker = None
+        rec.on = False
+        rec.mic.close()
+
+    def test_uzun_ama_sinirin_altindaki_bosluk_kaydi_kapatmaz_hiza_korunur(self):
+        make("d6", quiet(1), [])
+        rec = meeting.Recorder()
+        rec.id, rec.started, rec.on, rec.mic_n = "d6", time.time() - 40 * 60, True, meeting.RATE
+        path = os.path.join(meeting.root(), "d6", "mic.pcm")
+        rec.mic = open(path, "ab")
+        rec.last_line = time.time()
+        rec.feed(Frame("h", tone(0.04)))
+        rec.mic.close()
+        self.assertFalse(rec.stale)
+        self.assertAlmostEqual(os.path.getsize(path) / 2.0 / meeting.RATE, 40 * 60, delta=2)      # zaman hizasi ayni
+        with open(path, "rb") as f:
+            f.seek(-int(0.04 * meeting.RATE) * 2, 2)
+            self.assertNotEqual(f.read().strip(b"\0"), b"", "yeni kare boslugun sonuna yazilmali")
+
+    def test_kisa_kare_kaybi_eskisi_gibi_sessizlikle_doldurulur(self):
+        make("d4", quiet(1), [])
+        rec = meeting.Recorder()
+        rec.id, rec.started, rec.on, rec.mic_n = "d4", time.time() - 6, True, meeting.RATE
+        rec.mic = open(os.path.join(meeting.root(), "d4", "mic.pcm"), "ab")
+        rec.feed(Frame("h", tone(0.04)))
+        rec.mic.close()
+        self.assertGreater(os.path.getsize(os.path.join(meeting.root(), "d4", "mic.pcm")), 5 * meeting.RATE * 2)
+
+    def test_gurultu_tabani_sifirdan_sonra_yeniden_yukselebilir(self):
+        pos = {"mic_floor": 1.0}
+        for _ in range(200):
+            meeting.threshold([40.0] * 100, "ben", pos)
+        self.assertGreater(pos["mic_floor"], 20.0)
+
+    def test_ozet_cagrisinin_hata_metni_ozet_sayilmaz(self):
+        from jarvis import cli
+        make("d5", quiet(1) + tone(3) + quiet(10), [])
+        meeting.transcribe_pending("d5", final=True, stt_fn=lambda a, lang: "Örnek sipariş yarın teslim edilecek.")
+        real = cli.run_headless
+        cli.run_headless = lambda *a, **k: ({"is_error": True, "result": "API Error: usage limit reached"}, "")
+        try:
+            self.assertEqual(meeting.summarize("d5"), "")
+        finally:
+            cli.run_headless = real
 
 
 class Transcript(unittest.TestCase):

@@ -79,6 +79,7 @@ def release_held():
         return 0
     os.unlink(HELD)
     from . import notify
+    notify.note_external("held", force=True)     # bekletilen bildirimler simdi geliyor: dispatcher icin yeni icerik
     for r in rows:
         core.append_jsonl(core.p("state", notify.QUEUE), r)
     return len(rows)

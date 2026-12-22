@@ -211,9 +211,7 @@ def set_token(value):
     if os.path.exists(path):
         lines = [l for l in open(path, encoding="utf-8").read().splitlines() if not l.startswith("TELEGRAM_BOT_TOKEN=")]
     lines.append("TELEGRAM_BOT_TOKEN=%s" % value)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    os.chmod(path, 0o600)
+    core.write_private(path, "\n".join(lines) + "\n")
     core.event("settings", "Telegram botu kaydedildi: @%s" % me["username"])
     return True, "@" + me["username"]
 
@@ -248,9 +246,7 @@ def set_owner(owner_id):
     d = tg_dir()
     os.makedirs(d, mode=0o700, exist_ok=True)
     acc = os.path.join(d, "access.json")
-    with open(acc, "w", encoding="utf-8") as f:
-        json.dump({"dmPolicy": "allowlist", "allowFrom": [owner_id], "groups": {}, "pending": {}}, f, indent=2)
-    os.chmod(acc, 0o600)
+    core.write_private(acc, json.dumps({"dmPolicy": "allowlist", "allowFrom": [owner_id], "groups": {}, "pending": {}}, indent=2))
     core.event("settings", "Telegram sahibi tanimlandi")
     return True, ""
 

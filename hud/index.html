@@ -213,7 +213,7 @@
     <div class="f sw"><label>HAFTA İÇİ SABAH ÖZETİ (<span id="brief_time"></span>)</label><button class="btn tog" id="t_brief"></button></div>
     <div class="f sw"><label>DIŞARIDAYIM MODU</label><button class="btn tog" id="a_enabled"></button></div>
     <small class="dim">Açıkken belirlediğin aralıkla mailleri ve Claude Code oturumlarını kontrol eder, özeti telefonuna yazar. Sesle de açılır: "Jarvis, dışarı çıkıyorum".</small>
-    <div class="f"><label for="a_idle_notice_minutes">UZUN YOKLUK BİLDİRİMİ (DK, 0: KAPALI)</label><input type="number" id="a_idle_notice_minutes" min="0" max="720"></div>
+    <div class="f"><label for="a_idle_notice_minutes">UZUN YOKLUK BİLDİRİMİ (DK, 0: KAPALI, EN AZ 30)</label><input type="number" id="a_idle_notice_minutes" min="0" max="720"></div>
     <small class="dim">Dışarıdayım modu kapalıyken bu kadar dakika klavyeye ve fareye dokunulmazsa bir kez mesaj atar, iş kutularına bakar. Kamera açılmaz, model çağrılmaz. Video ya da görüntülü görüşme açıkken, toplantı kaydında ve gece (23 ile 08 arası) yazmaz.</small>
     <div class="f sw" style="margin-top:12px"><label>JARVIS ÇALIŞIRKEN MAC UYUMASIN</label><button class="btn tog" id="a_keep_awake"></button></div>
     <small class="dim">Açıkken Mac kendiliğinden uyumaz, ekran yine kapanır. Kapağı kapatınca ya da elle uyutunca uyur. Pilde de açık kalır: pil daha çabuk biter.</small>
@@ -367,7 +367,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const flag = (ok, yes, no) => `<span class="${ok ? "ok" : "bad"}"><span class="dot"></span>${ok ? yes : no}</span>`;
 const stColor = s => ({running: "warn", done: "ok", draft: "dim", failed: "bad", timeout: "bad", stopped: "dim"}[s] || "dim");
-const stText = s => ({running: "çalışıyor", done: "bitti", draft: "taslak", failed: "hata", timeout: "süre doldu", stopped: "durduruldu"}[s] || s);
+const stText = s => ({running: "çalışıyor", done: "bitti", draft: "taslak", failed: "hata", timeout: "süre doldu", stopped: "durduruldu"}[s] || esc(s));
 function table(heads, rows, empty) {
   if (!rows.length) return `<div class="empty">${empty}</div>`;
   return `<table><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
@@ -411,8 +411,8 @@ function render(s) {
   $("notes").innerHTML = (s.notes || []).length ? s.notes.map((t, i) => `<div class="chip"><span>${esc(t)}</span><button class="x" data-nrm="${i + 1}" aria-label="sil">×</button></div>`).join("") : '<div class="empty">Henüz not yok. Jarvis\'e "bunu unutma: ..." de.</div>';
   document.querySelectorAll("[data-rrm]").forEach(b => b.onclick = async () => { await post("/api/remind", {action: "rm", id: b.dataset.rrm}); tick(); });
   document.querySelectorAll("[data-nrm]").forEach(b => b.onclick = async () => { await post("/api/note", {action: "rm", n: parseInt(b.dataset.nrm, 10)}); tick(); });
-  const ccSt = {busy: ["warn", "çalışıyor"], idle: ["ok", "bekliyor"], kapali: ["dim", "kapalı"]};
-  $("cc_list").innerHTML = table(["KİMLİK", "PROJE VE BAŞLIK", "DURUM"], (s.cc || []).map(x => [esc(x.id), esc(x.project) + '<br><span class="dim">' + esc(x.title || "") + "</span>", `<span class="${(ccSt[x.status] || ccSt.kapali)[0]}"><span class="dot"></span>${(ccSt[x.status] || [0, x.status])[1]}</span><br><span class="dim">${esc(x.ago)}</span>`]), "Oturum yok.");
+  const ccSt = {busy: ["warn", "çalışıyor"], idle: ["ok", "bekliyor"], waiting: ["warn", "izin soruyor"], kapali: ["dim", "kapalı"]};
+  $("cc_list").innerHTML = table(["KİMLİK", "PROJE VE BAŞLIK", "DURUM"], (s.cc || []).map(x => [esc(x.id), esc(x.project) + '<br><span class="dim">' + esc(x.title || "") + "</span>", `<span class="${(ccSt[x.status] || ccSt.kapali)[0]}"><span class="dot"></span>${esc((ccSt[x.status] || [0, x.status])[1])}</span><br><span class="dim">${esc(x.ago)}</span>`]), "Oturum yok.");
 }
 let activity = 0, burst = 0;
 async function tick() {
@@ -506,7 +506,7 @@ const tog = (id, on) => { $(id).textContent = on ? "AÇIK" : "KAPALI"; $(id).cla
 const accLine = (name, st) => `<span>${name}</span><span>${st}</span>`;
 function drawAccounts() {
   const a = S.accounts || {}, st = v => v === "connected" || v === true ? flag(true, "bağlı", "") : v === "needs_auth" ? '<span class="warn"><span class="dot"></span>giriş gerekli</span>' : v == null ? '<span class="dim">ölçülmedi</span>' : flag(false, "", "bağlı değil");
-  const el = a.elevenlabs ? `${a.elevenlabs.used} / ${a.elevenlabs.limit} karakter (${esc(a.elevenlabs.tier)})` : '<span class="dim">ölçülmedi</span>';
+  const el = a.elevenlabs ? `${esc(a.elevenlabs.used)} / ${esc(a.elevenlabs.limit)} karakter (${esc(a.elevenlabs.tier)})` : '<span class="dim">ölçülmedi</span>';
   $("acc_box").innerHTML = `<label>BAĞLANTILAR ${a.checking ? "(ölçülüyor, ~20 sn)" : a.ts ? "(" + esc(a.ts.slice(11)) + ")" : ""}</label><div class="kv">` +
     accLine("Claude hesabı", a.claude == null ? st(null) : a.claude ? flag(true, "giriş açık" + (a.claude_plan ? " (" + esc(a.claude_plan) + ")" : ""), "") : flag(false, "", "giriş kopmuş")) + accLine("Gmail", st(a.gmail)) + accLine("Google Takvim", st(a.calendar)) +
     accLine("Mesaj kanalı", flag(true, S.channel.active === "telegram" ? "Telegram" : "iMessage", "")) + accLine("iMessage eklentisi", st(a.imessage)) + accLine("iMessage konuşması", st(a.self_chat)) + accLine("ElevenLabs kredisi", el) + "</div>";
@@ -652,7 +652,7 @@ $("a_keep_awake").onclick = () => tog("a_keep_awake", !$("a_keep_awake").dataset
 $("a_enabled").onclick = () => tog("a_enabled", !$("a_enabled").dataset.on);
 /* İş ve okul hesabından gönderim: hesap adı, adres, sunucu ve parola girilir. */
 const ML = [];   // hazır sunucu ayarı: ["Ad", {via: "smtp", host: "mail.ornek.com", port: 587, hint: "isteğe bağlı not"}]
-const mlFirst = () => ML.length ? mlFirst() : (S.mail && S.mail.length ? S.mail[0].name : "+");
+const mlFirst = () => ML.length ? ML[0][0] : (S.mail && S.mail.length ? S.mail[0].name : "+");
 const mlKey = n => String(n).replace(/[çğıöşüÇĞİÖŞÜ]/g, c => "cgiosuCGIOSU"["çğıöşüÇĞİÖŞÜ".indexOf(c)]).toLowerCase();   // Türkçe harfli ve harfsiz yazım aynı hesap
 const mlSaved = n => (S.mail || []).find(a => mlKey(a.name) === mlKey(n));
 function drawMail() {
@@ -717,7 +717,7 @@ for (const [id, name] of [["t_voice", "voice"], ["t_brief", "brief"]]) $(id).onc
 $("al_add").onclick = async () => { const r = await post("/api/allowlist", {action: "add", email: $("al_new").value}); note(r.ok, "Eklendi.", "Geçerli bir e-posta adresi yaz."); if (r.ok) $("al_new").value = ""; loadSettings(true); };
 $("pr_sel").onchange = drawProfile;
 $("pr_save").onclick = async () => { const r = await post("/api/profile", {short: $("pr_sel").value, bash_allow: $("pr_cmds").value.split("\n").map(x => x.trim()).filter(Boolean)}); note(r.ok, "Proje izinleri kaydedildi.", "Kaydedilemedi."); loadSettings(true); };
-$("acc_refresh").onclick = async () => { await post("/api/accounts-refresh", {}); note(true, "Ölçülüyor, yaklaşık 20 saniye.", ""); let n = 0; const t = setInterval(async () => { await loadSettings(true); if (!(S.accounts || {}).checking || ++n > 20) clearInterval(t); }, 3000); };
+$("acc_refresh").onclick = async () => { await post("/api/accounts-refresh", {}); note(true, "Ölçülüyor, yaklaşık 20 saniye.", ""); let n = 0; const t = setInterval(async () => { /* yalniz hesap durumu yenilenir: butun ayarlar yeniden yuklenirse yazilmakta olan alanlar silinir */ S.accounts = (await (await fetch("/api/settings", {cache: "no-store"})).json()).accounts || {}; drawAccounts(); if (!(S.accounts || {}).checking || ++n > 20) clearInterval(t); }, 3000); };
 $("b_login").onclick = async () => { const r = await post("/api/claude-login", {}); note(r.ok, "Terminal açıldı. Girişi tarayıcıda tamamla.", "Açılamadı."); };
 $("b_restart").onclick = async () => { const r = await post("/api/restart-dispatcher", {}); note(r.ok, "Dispatcher yeniden başlatılıyor (~20 sn).", "Dispatcher çalışmıyor."); };
 $("gear").onclick = () => { $("drawer").classList.toggle("open"); loadSettings(); $("saved").textContent = ""; if ($("drawer").classList.contains("open")) tick(); };

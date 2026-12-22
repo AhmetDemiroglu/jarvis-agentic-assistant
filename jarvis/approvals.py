@@ -6,6 +6,8 @@ Guvenlik ozellikleri:
 - "onay KOD" metnini model degil bu kod dogrular: mesaj self-chat'te, istekten SONRA ve tam eslesmeyle aranir.
   Modelin kodu bilmesi ise yaramaz, cunku model self-chat'e "onay ..." yazamaz (guard reddeder).
 """
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -68,12 +70,30 @@ def _confirmed(rec):
     return False
 
 
+@contextlib.contextmanager
+def _lock():
+    """Onay kaydi tek kullanimliktir: ayni cagri ayni anda iki kez gelirse (model tek mesajda iki arac cagrisi yazabilir)
+    ikisi de "onaylandi" gorup gecemesin diye kontrol ve "kullanildi" yazimi tek kilit altinda yapilir."""
+    os.makedirs(_dir(), mode=0o700, exist_ok=True)
+    with open(core.p("state", "approvals.lock"), "a") as f:      # klasorun disinda: klasordeki her dosya bir onay kaydidir
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def check(tool_name, tool_input, text, session="", role="", ttl=None):
     """Donus: (izin_var_mi, modele_gidecek_aciklama).
 
     Ayni cagri icin onaylanmis kayit varsa bir kez gecirir. Yoksa istek acar ve kullaniciya bildirir.
     """
     core.ensure_dirs()
+    with _lock():
+        return _check(tool_name, tool_input, text, session, role, ttl)
+
+
+def _check(tool_name, tool_input, text, session, role, ttl):
     h = action_hash(tool_name, tool_input)
     t = core.now()
     ttl = int(ttl or core.config().get("approval_ttl_seconds", 600))

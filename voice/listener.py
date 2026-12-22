@@ -1192,9 +1192,20 @@ def speak(text, cache=False):
         except Exception:  # noqa: BLE001
             pass
         log("%s sesi basarisiz (%s %s), macOS sesine dusuldu" % (provider, type(e).__name__, detail))
-    path = say_file(text, os.path.join(tempfile.gettempdir(), "jarvis-" + sig))
-    play_file(path, text)
-    os.unlink(path)
+    path = os.path.join(tempfile.gettempdir(), "jarvis-" + sig) + ".aiff"
+    try:
+        say_file(text, path[:-5])
+        play_file(path, text)
+    except BargeIn:
+        raise
+    except Exception as e:  # noqa: BLE001
+        # Yedek ses de calamadiysa cevap sessiz gecer: hata ana donguye cikip dinleyiciyi kapatmamali.
+        log("macOS sesi de basarisiz (%s)" % type(e).__name__)
+    finally:
+        try:
+            os.unlink(path)
+        except (OSError, TypeError):
+            pass
 
 
 # ----------------------------------------------------------------- ana dongu
@@ -1315,9 +1326,11 @@ def handle_announce():
     """Arka planda biten oturumlarin sesli duyurusu. Kullaniciyla konusma arasinda okunur, 10 dakikadan eski duyuru atilir."""
     if not os.path.exists(ANNOUNCE):
         return False
+    work = ANNOUNCE + ".isleniyor"
     try:
-        rows = core.read_jsonl(ANNOUNCE, 20)
-        os.unlink(ANNOUNCE)
+        os.replace(ANNOUNCE, work)      # once ayrilir, sonra okunur: okuma sirasinda eklenen duyuru yeni dosyaya duser
+        rows = core.read_jsonl(work, 20)
+        os.unlink(work)
     except Exception:  # noqa: BLE001
         return False
     said = False
@@ -1802,6 +1815,7 @@ def main():
     pre, seg, speech_n, silence_n, wake_peak = [], [], 0, 0, 0.0
     spec, spec_id, spec_n, t_speech, was_awake = {"busy": False, "res": None}, 0, 0, 0.0, False
     barged_at = 0.0      # kullanici Jarvis'in sozunu sesle kestiyse o an: ardindan gelen soz Jarvis'e soylenmistir
+    seg_awake = False    # soz, sohbet penceresi acikken basladi: pencere soz surerken kapansa da dinlenir
     fx = (lambda *a, **k: None) if test_wav else sfx.play
     duplex_on, last_prov = bool(cfg.get("duplex")), ""
     from jarvis import meeting
@@ -1832,6 +1846,7 @@ def main():
                 synced = meeting_sync(rec, stream) if not test_wav else False
                 if synced:
                     seg, pre, speech_n, silence_n, wake_peak, awake_until, was_awake = [], [], 0, 0, 0.0, 0.0, False
+                    seg_awake = False
                     wake.reset()
                     vad.reset_states()
                     if isinstance(synced, tuple):       # kayit sesle kapatildi: pencere acik, araya giren soz kaybolmaz
@@ -1839,6 +1854,7 @@ def main():
                         if synced[1]:
                             barged_at = time.time()
                             seg, speech_n, t_speech = list(synced[1]), len(synced[1]), time.time()
+                            seg_awake = True
                             spec_id, spec_n, spec["res"] = spec_id + 1, 0, None
                 if rec.on or QUIET[0]:
                     if os.path.exists(CMD_FILE):      # toplantida ve sessiz modda karsilama ve deneme sesi calinmaz
@@ -1867,7 +1883,9 @@ def main():
                 continue
             is_speech = vad.predict(frame, frame_size=640) > float(cfg.get("vad_threshold", 0.4))
             wake_score = max(wake.predict(frame).values())
-            awake = now < awake_until
+            # Pencere, soz bittiginde degil basladiginda acik olmali: 9. saniyede baslayan 5 saniyelik cevap, pencere
+            # (12 sn) soz surerken kapandigi icin sessizce atiliyordu.
+            awake = now < awake_until or bool(seg and seg_awake)
             if awake:
                 was_awake = True
             elif was_awake and not seg:
@@ -1879,6 +1897,7 @@ def main():
                 publish("listening" if awake else "idle", rms_level(frame) * (1 if awake else 0.6))
                 if is_speech:
                     seg, speech_n, silence_n, wake_peak, t_speech = list(pre), 1, 0, wake_score, now
+                    seg_awake = awake
                     spec_id, spec_n, spec["res"] = spec_id + 1, 0, None
                 continue
             seg.append(frame)
@@ -1903,6 +1922,7 @@ def main():
                 continue
             audio, n_speech, peak, t_end = np.concatenate(seg), speech_n, wake_peak, t_speech
             seg, pre, speech_n, silence_n, wake_peak = [], [], 0, 0, 0.0
+            seg_awake = False
             spec["res"], spec_n = None, 0
             vad.reset_states()
             if n_speech < 4:
@@ -1990,6 +2010,7 @@ def main():
                 def waiting(elapsed, wait=wait):
                     if spk is not None and spk.any:
                         return                # cevap konusulmaya basladi: bekleme sesi ve hazir cumle gerekmez
+                    publish("thinking", 0.0)  # uzun arac turunda durum dosyasi bayatlamasin: saglik kontrolu "dinlemiyor" sanmasin
                     if wait["work"] is None and elapsed > 1.4:
                         wait["work"] = fx("work") or False
                     if not wait["filler"] and elapsed > float(cfg.get("filler_after", 2.5)):
@@ -2066,6 +2087,7 @@ def main():
                     vad.reset_states()
                     awake_until = time.time() + float(cfg.get("followup_seconds", 12))
                     seg, speech_n, silence_n, wake_peak, t_speech = list(carry), len(carry), 0, 0.0, time.time()
+                    seg_awake = True
                     spec_id, spec_n, spec["res"] = spec_id + 1, 0, None
                     continue
             drain(stream)

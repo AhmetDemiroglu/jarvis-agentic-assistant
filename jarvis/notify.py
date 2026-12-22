@@ -1,4 +1,6 @@
 """Kullaniciya LLM'siz bildirim: etkin kanala gore iMessage self-chat ya da Telegram. Hedef bilinmiyorsa dosyaya dusurur."""
+import fcntl
+import json
 import os
 import subprocess
 
@@ -16,6 +18,27 @@ PREFIX = "[JARVIS]"
 
 
 QUEUE = "send-queue.jsonl"
+NOTICES = "notices.jsonl"
+
+
+def note_external(kind, force=False):
+    """iMessage'da Jarvis'in kendi bildirimi de dispatcher'a mesaj olarak duser. Bildirim, dispatcher'in okumadigi bir
+    icerik tasiyabilir (oturumun son mesaji, mail ozeti, hatirlatma metni): zamani kayda gecer, `cc._noticed_since`
+    kullanicinin son mesajindan sonra boyle bir bildirim geldiyse isi kodsuz baslatmaz. Dispatcher'in kendi yazdigi
+    bildirim (onay istegi, "baslatiyorum") zaten kendi baglamindandir, sayilmaz."""
+    if os.environ.get("JARVIS_ROLE") == "dispatcher" and not force:
+        return
+    try:
+        path = core.p("state", NOTICES)
+        core.append_jsonl(path, {"ts": core.now(), "kind": kind})
+        if os.path.getsize(path) > 100000:      # kayit kisa tutulur: yalniz son dakikalar okunur
+            rows = core.read_jsonl(path, 200)
+            tmp = "%s.%d.tmp" % (path, os.getpid())
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+            os.replace(tmp, path)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def send_to_self(text, kind="info", urgent=False):
@@ -23,6 +46,7 @@ def send_to_self(text, kind="info", urgent=False):
     Claude'un icinden cagrilan osascript izin alamayip takildigi icin dogrudan gonderilmez.
     Donus: (kuyruga_girdi_mi, aciklama)."""
     body = "%s %s" % (PREFIX, text)
+    note_external(kind)
     if os.environ.get("JARVIS_NOTIFY") == "file":
         core.append_jsonl(core.p("state", "outbox.jsonl"),
                           {"ts": core.iso(), "kind": kind, "text": body, "sent": False, "note": "dosya modu"})
@@ -47,6 +71,7 @@ def send_files(paths, caption=""):
     """Dosyalari (ekran goruntusu, rapor) kullaniciya yollar. Yalniz reports klasorundeki dosyalar gider."""
     root = os.path.realpath(core.p("reports"))
     good = [f for f in paths if os.path.realpath(f).startswith(root + os.sep) and os.path.isfile(f)][:6]
+    note_external("file")
     if not good or os.environ.get("JARVIS_NOTIFY") == "file" or _no_target():
         core.append_jsonl(core.p("state", "outbox.jsonl"),
                           {"ts": core.iso(), "kind": "file", "text": "%s %s" % (caption, good), "sent": False, "note": "gonderilmedi"})
@@ -58,20 +83,46 @@ def send_files(paths, caption=""):
 def drain_queue():
     """Gonderici: kuyruktaki bildirimleri sirayla yollar. HUD sureci 2 saniyede bir cagirir."""
     path = core.p("state", QUEUE)
-    if not os.path.exists(path) or not os.path.getsize(path):
-        return 0
-    work = path + ".isleniyor"
     try:
-        os.replace(path, work)
+        if not os.path.getsize(path):
+            return 0
     except OSError:
         return 0
-    rows = core.read_jsonl(work)
-    os.unlink(work)
+    rows = []
+    try:
+        # Kuyruk yerinde okunur ve bosaltilir, yazanla ayni kilit altinda (core.append_jsonl). Onceki yontem dosyayi yeniden
+        # adlandirip siliyordu: o sirada dosyayi acmis bir yazarin satiri silinen dosyaya dusup kayboluyordu.
+        with open(path, "r+", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                for line in f:
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict):
+                        rows.append(row)
+                f.seek(0)
+                f.truncate()
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)
+    except OSError:
+        return 0
     for r in rows:
-        if r.get("kind") == "file":
-            _send_files_now(r.get("files") or [], r.get("text", ""))
-        else:
-            _send_now(r.get("text", ""), r.get("kind", "info"), bool(r.get("urgent")))
+        try:
+            if r.get("kind") == "file":
+                _send_files_now(r.get("files") or [], r.get("text", ""))
+            else:
+                _send_now(r.get("text", ""), r.get("kind", "info"), bool(r.get("urgent")))
+        except Exception as e:  # noqa: BLE001
+            # Tek bir bildirimdeki hata kuyrugun kalanini dusurmez: kalanlar gonderilir, hata kayda gecer.
+            try:
+                core.append_jsonl(core.p("state", "outbox.jsonl"), {"ts": core.iso(), "kind": r.get("kind", "info"),
+                                                                    "text": str(r.get("text", ""))[:500], "sent": False,
+                                                                    "note": "gonderim hatasi: %s" % type(e).__name__})
+                core.event("notify", "Bildirim gonderilemedi (%s)" % type(e).__name__)
+            except Exception:  # noqa: BLE001
+                pass
     return len(rows)
 
 

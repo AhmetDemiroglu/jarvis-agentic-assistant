@@ -48,6 +48,7 @@ MAIL_RISKY = {"trash_message", "trash_thread", "delete_draft", "delete_label", "
 CAL_READ = {"list_events", "get_event", "search_events", "list_calendars", "suggest_time"}
 
 REPLY_MAX = 3000
+MAIL_APPROVAL_MAX = 2800   # onay kaydi 3000 karakter tutar: tamami gorunmeyen mail onaya gitmez (is mailindeki kuralin aynisi)
 IMESSAGE_REPLY_RE = re.compile(r"^mcp__plugin_imessage_imessage__reply$")
 TELEGRAM_RE = re.compile(r"^mcp__plugin_telegram_telegram__(\w+)$")
 EMAIL_RE = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+$")
@@ -157,6 +158,23 @@ def _outside_allowlist(addrs):
     return [a for a in addrs if a not in allowed]
 
 
+def _mail_shown(inp, plain_key="body"):
+    """Onay ekraninda gosterilecek govde. Donus: (metin, ret nedeni). Duz metin ve HTML birlikte verilirse alici HTML'i
+    gorur, onay ekrani duz metni gosterirdi: kullanici gormedigi metni onaylamis olurdu."""
+    plain, rich = inp.get(plain_key), inp.get("htmlBody")
+    if plain and rich:
+        return "", ("Onay gereken mailde %s ve htmlBody birlikte verilmez: alici HTML'i gorur, onay ekrani duz metni gosterirdi. "
+                    "Yalniz birini ver (duz metin yeter)." % plain_key)
+    return str(plain or rich or ""), ""
+
+
+def _mail_fits(summary):
+    if len(summary) > MAIL_APPROVAL_MAX:
+        return ("Alici, konu ve metin birlikte onay ekranina sigmiyor (%d karakter, en fazla %d). Tamami gorunmeyen mail onaya "
+                "gitmez: metni kisalt." % (len(summary), MAIL_APPROVAL_MAX))
+    return ""
+
+
 # --------------------------------------------------------------------------- posta ve takvim
 
 def decide_mail(tool, inp, agent_type, role):
@@ -193,12 +211,15 @@ def decide_mail(tool, inp, agent_type, role):
         if not addrs:
             return "deny", "Alici yok.", tool
         out = _outside_allowlist(addrs)
-        summary = "MAİL GÖNDER\nKime: %s\nCc: %s\nBcc: %s\nKonu: %s\nEkler: %s\n\n%s" % (
-            inp.get("to"), inp.get("cc"), inp.get("bcc"), inp.get("subject"), _attachments(inp),
-            (inp.get("body") or inp.get("htmlBody") or "")[:1500])
+        head = "MAİL GÖNDER\nKime: %s\nCc: %s\nBcc: %s\nKonu: %s\nEkler: %s\n\n" % (
+            inp.get("to"), inp.get("cc"), inp.get("bcc"), inp.get("subject"), _attachments(inp))
         if out:
-            return "approval", "allowlist disi alici: %s" % ", ".join(out), summary
-        return "allow", "tum alicilar allowlist'te", summary
+            shown, bad = _mail_shown(inp)
+            bad = bad or _mail_fits(head + shown)
+            if bad:
+                return "deny", bad, tool
+            return "approval", "allowlist disi alici: %s" % ", ".join(out), head + shown
+        return "allow", "tum alicilar allowlist'te", head + str(inp.get("body") or inp.get("htmlBody") or "")[:1500]
     if tool == "forward":
         try:
             addrs = recipients(inp, ("to", "cc", "bcc"))
@@ -207,21 +228,27 @@ def decide_mail(tool, inp, agent_type, role):
         if not addrs:
             return "deny", "Alici yok.", tool
         out = _outside_allowlist(addrs)
-        summary = "MAİL İLET (mesaj %s, özgün ekleriyle)\nKime: %s\nCc: %s\nBcc: %s\nEk ekler: %s\nNot: %s" % (
-            inp.get("messageId"), inp.get("to"), inp.get("cc"), inp.get("bcc"), _attachments(inp),
-            (inp.get("forwardText") or inp.get("htmlBody") or "")[:800])
+        head = "MAİL İLET (mesaj %s, özgün ekleriyle)\nKime: %s\nCc: %s\nBcc: %s\nEk ekler: %s\nNot: " % (
+            inp.get("messageId"), inp.get("to"), inp.get("cc"), inp.get("bcc"), _attachments(inp))
         if out:
-            return "approval", "allowlist disi alici: %s" % ", ".join(out), summary
-        return "allow", "tum alicilar allowlist'te", summary
+            shown, bad = _mail_shown(inp, "forwardText")
+            bad = bad or _mail_fits(head + shown)
+            if bad:
+                return "deny", bad, tool
+            return "approval", "allowlist disi alici: %s" % ", ".join(out), head + shown
+        return "allow", "tum alicilar allowlist'te", head + str(inp.get("forwardText") or inp.get("htmlBody") or "")[:800]
     if tool == "reply":
         # Varsayilan alicilar (ozgun gonderen, replyAll) cagrida gorunmez: allowlist ile gecirilemez.
         try:
             addrs = recipients(inp, ("to", "cc", "bcc"))
         except ValueError as e:
             return "deny", "Alici alani bozuk: %s" % e, tool
+        shown, bad = _mail_shown(inp)
         summary = "MAİL YANITLA (mesaj %s, herkese=%s)\nEk alıcılar: %s\nEkler: %s\nVarsayılan alıcılar bu çağrıda görünmüyor.\n\n%s" % (
-            inp.get("messageId"), bool(inp.get("replyAll")), addrs or "-", _attachments(inp),
-            (inp.get("body") or inp.get("htmlBody") or "")[:1500])
+            inp.get("messageId"), bool(inp.get("replyAll")), addrs or "-", _attachments(inp), shown)
+        bad = bad or _mail_fits(summary)
+        if bad:
+            return "deny", bad, tool
         return "approval", "yanit alicilari sunucuda belirleniyor", summary
     if tool in MAIL_RISKY:
         return "approval", "mail kutusunda degisiklik", "MAİL İŞLEMİ: %s %s" % (tool, _short(inp))
@@ -239,9 +266,13 @@ def _mail_hosts():
     return {re.match(r"^https://([^/]+)", r["url"]).group(1).lower() for r in away.webmail()}
 
 
+def _tab_key(tab):
+    return str(int(tab)) if isinstance(tab, float) and tab == int(tab) else str(tab)
+
+
 def _tab(tab):
     """Sekme kaydi: {"host", "box", "clicked"}. Eski kayitlar yalniz sunucu adiydi (metin)."""
-    rec = (core.read_json(_tab_file(), {}) or {}).get(str(tab))
+    rec = (core.read_json(_tab_file(), {}) or {}).get(_tab_key(tab))
     if isinstance(rec, str):
         return {"host": rec, "box": False, "clicked": False}
     return rec if isinstance(rec, dict) else {}
@@ -249,9 +280,21 @@ def _tab(tab):
 
 def _tab_save(tab, rec):
     tabs = core.read_json(_tab_file(), {}) or {}
-    tabs.pop(str(tab), None)
-    tabs[str(tab)] = rec
+    tabs.pop(_tab_key(tab), None)
+    tabs[_tab_key(tab)] = rec
     core.write_json(_tab_file(), dict(list(tabs.items())[-40:]))
+
+
+TAB_UNKNOWN = {"host": "", "box": False, "clicked": True}
+
+
+def _tabs_forget():
+    """Kimlik verilmeden gidilen adres grubun ilk sekmesinde acilir (aracin kendi kurali) ve hangi sekme oldugu cagrida
+    gorunmez. O sekmenin eski kaydi artik yanlistir: hangisi oldugu bilinmedigi icin butun kayitlar "adres bilinmiyor"
+    olur. Tiklama hakki ve canli islem icin adrese sekme kimligi verilerek yeniden gitmek gerekir."""
+    tabs = core.read_json(_tab_file(), {}) or {}
+    if tabs:
+        core.write_json(_tab_file(), {k: dict(TAB_UNKNOWN) for k in tabs})
 
 
 def _tab_is_mailbox(tab):
@@ -270,10 +313,18 @@ def _is_box_url(url):
 
 def _is_local(host):
     """Bu Mac'in kendisi mi? 127.1, 0x7f.1, 2130706433 gibi kisa yazimlar da yakalanir."""
+    import ipaddress
     import socket
     h = host.strip("[]").lower()
     if h in ("localhost", "::1", "::", "0") or h.endswith(".localhost"):
         return True
+    try:  # IPv6'nin uzun yazimi ([0:0:0:0:0:0:0:1]) ve IPv4'u saran bicimi ([::ffff:127.0.0.1]) de bu Mac'tir
+        ip = ipaddress.ip_address(h)
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if ip.is_loopback or ip.is_unspecified:
+            return True
+    except ValueError:
+        pass
     try:
         first = socket.inet_aton(h)[0]
         return first in (127, 0)
@@ -379,7 +430,10 @@ def decide_chrome(tool, inp, agent_type, role=""):
             # Varilan sayfa bilinmez: sekmenin tiklama hakki ve adres kaydi duser (geri gidince "yeni ileti" sayfasina
             # donulup eldeki tek tikla Gonder'e basilamamali, canli modda para ve posta denetimi eski adrese bakmamali).
             try:
-                _tab_save(inp.get("tabId"), {"host": "", "box": False, "clicked": True})
+                if inp.get("tabId") in (None, ""):
+                    _tabs_forget()
+                else:
+                    _tab_save(inp.get("tabId"), dict(TAB_UNKNOWN))
             except Exception:  # noqa: BLE001
                 return "deny", "Sekme kaydi yazilamadi.", "chrome navigate %s" % url
             return "allow", "", "chrome navigate %s" % url
@@ -402,9 +456,17 @@ def decide_chrome(tool, inp, agent_type, role=""):
             if host.split(":")[0] not in hosts:
                 return "deny", "Zamanlanmis iste yalniz tanimli posta kutulari acilir.", "chrome navigate %s" % url[:80]
         try:  # sekme kaydi: posta kutusunun tam adresi acildiysa ileti satirina tek tiklama hakki dogar
-            _tab_save(inp.get("tabId"), {"host": host.split(":")[0], "box": _is_box_url(url), "clicked": False})
+            if inp.get("newTab"):
+                # Arac `newTab` verilince `tabId` degerini yok sayar ve adresi yeni bir sekmede acar. Yeni sekmenin kimligi
+                # cagrida gorunmez: kayit tutulmaz (o sekmede tiklama hakki dogmaz), verilen sekmenin kaydi da degismez.
+                pass
+            elif inp.get("tabId") in (None, ""):
+                _tabs_forget()
+            else:
+                _tab_save(inp.get("tabId"), {"host": host.split(":")[0], "box": _is_box_url(url), "clicked": False})
         except Exception:  # noqa: BLE001
-            pass
+            # Kayit yazilamazsa eski kayit (belki "kutu acik, tiklama hakki var") gecerli kalirdi: guvenli tarafta kal.
+            return "deny", "Sekme kaydi yazilamadi.", "chrome navigate %s" % url[:80]
         return "allow", "", "chrome navigate %s" % url[:160]
     if tool == "computer":
         action = inp.get("action")

@@ -369,12 +369,18 @@ def apply_settings(changes, section="voice"):
     if ok:
         path = core.p("config.json")
         data = core.read_json(path, {}) or {}
+        was_away = bool((data.get("away") or {}).get("enabled"))
         if section in ("voice", "cc", "away", "presence"):
             data.setdefault(section, {}).update(ok)
         else:
             data.update(ok)
         core.write_json(path, data)
         core.event("settings", "Ayar degisti: %s" % ", ".join(sorted(ok)))
+        if section == "away" and "enabled" in ok and ok["enabled"] != was_away:
+            # Sesle ve komutla acilinca yapilan hazirlik burada da yapilir: baslangic ani ve ilk kontrol zamani yazilir.
+            # Yazilmazsa ilk kontrol "son kontrolden beri" gecen gunleri tarar, kamera da modu ilk goruste kapatir.
+            from . import away
+            away.set_enabled(ok["enabled"])
     return ok, bad
 
 
@@ -424,9 +430,7 @@ def set_key(name, value):
     if os.path.exists(path):
         lines = [l for l in open(path, encoding="utf-8").read().splitlines() if not l.startswith(name + "=")]
     lines.append("%s=%s" % (name, value))
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    os.chmod(path, 0o600)
+    core.write_private(path, "\n".join(lines) + "\n")
     core.event("settings", "Anahtar kaydedildi: %s" % name)
     return True
 
@@ -456,7 +460,8 @@ def refresh_accounts():
             if key:
                 d = json.load(urllib.request.urlopen(urllib.request.Request(
                     "https://api.elevenlabs.io/v1/user/subscription", headers={"xi-api-key": key}), timeout=15))
-                acc["elevenlabs"] = {"used": d.get("character_count"), "limit": d.get("character_limit"), "tier": d.get("tier")}
+                acc["elevenlabs"] = {"used": int(d.get("character_count") or 0), "limit": int(d.get("character_limit") or 0),
+                                     "tier": str(d.get("tier") or "")[:40]}
         except Exception:  # noqa: BLE001
             pass
         acc["self_chat"] = bool(core.self_chat_ids())
@@ -741,6 +746,21 @@ def channel_watchdog():
         os.kill(pid, 15)
 
 
+_loop_errors = {}
+
+
+def _loop_error(where, e):
+    """Arka plan dongulerindeki hata sessizce yutulmaz: olay kaydina yazilir (ayni hata 10 dakikada bir kez)."""
+    key = (where, type(e).__name__)
+    try:
+        if core.now() - _loop_errors.get(key, 0) < 600:
+            return
+        _loop_errors[key] = core.now()
+        core.event("hud", "Arka plan isi hata verdi (%s): %s: %s" % (where, type(e).__name__, str(e)[:160]))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def sender_loop():
     """iMessage bildirimlerini gonderen tek surec burasi (izin bu surec zincirine verildi)."""
     import time
@@ -749,44 +769,44 @@ def sender_loop():
     while True:
         try:
             notify.drain_queue()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            _loop_error('bildirim kuyrugu', e)
         if tick % 15 == 0:     # ~30 sn: uyku engeli canli mi (Jarvis calisirken Mac kendiliginden uyumaz)
             try:
                 from . import absence
                 absence.keep_awake()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('uyku engeli', e)
         if tick % 30 == 20:    # ~1 dk: uzun yokluk (kamerasiz, modelsiz)
             try:
                 from . import absence
                 absence.tick()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('yokluk kontrolu', e)
         tick += 1
         if tick % 3 == 0:
             try:
                 cc.watch_tick()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('oturum izleme', e)
         if tick % 15 == 0:
             try:
                 channel_watchdog()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('kanal bekcisi', e)
         if tick % 15 == 0:
             try:
                 from . import away
                 if away.due():
                     away.spawn_check()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('disaridayim kontrolu', e)
         if tick % 150 == 40:   # ~5 dakikada bir: parcalar calisiyor mu (yerel, model cagirmaz)
             try:
                 from . import health
                 health.tick()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('saglik kontrolu', e)
         if tick % 150 == 75:   # ~5 dakikada bir bakar; uretim gunde en fazla bir kez ve yalniz kaynak degistiyse
             try:
                 from . import profile
@@ -795,8 +815,8 @@ def sender_loop():
                     subprocess.Popen([_sys.executable, os.path.join(core.REPO, "bin", "jarvis"), "profile", "build"],
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                      start_new_session=True, env={k: v for k, v in os.environ.items() if k != "JARVIS_ROLE"})
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('profil uretimi', e)
         time.sleep(2)
 
 
@@ -822,19 +842,19 @@ def starter_loop():
     while True:
         try:
             cc.drain_starts()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            _loop_error('oturum baslatma', e)
         n += 1
         if n % 40 == 0:  # ~30 sn: zamanlayici ve baglam yenileme
             try:
                 from . import schedule
                 schedule.tick()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('zamanlayici', e)
             try:
                 refresh_dispatcher()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as e:  # noqa: BLE001
+                _loop_error('baglam yenileme', e)
         time.sleep(0.7)
 
 

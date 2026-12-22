@@ -3,6 +3,7 @@ import datetime
 import fcntl
 import json
 import os
+import threading
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -57,6 +58,12 @@ def p(*parts):
 def ensure_dirs():
     for d in ("logs", "state", "state/approvals", "state/sessions", "state/cc", "security", "profiles", "reports", "bin"):
         os.makedirs(p(d), mode=0o700, exist_ok=True)
+    # makedirs ara klasore (evin kendisi) bu modu vermez: ayar, hafiza ve hesap adresleri baska kullaniciya acik kalmasin.
+    try:
+        if os.stat(home()).st_mode & 0o077:
+            os.chmod(home(), 0o700)
+    except OSError:
+        pass
 
 
 def read_json(path, default=None):
@@ -70,11 +77,38 @@ def read_json(path, default=None):
 
 
 def write_json(path, data):
+    """Atomik yazim. Gecici dosyanin adi surece VE is parcacigina ozeldir: arayuz sureci cok is parcacikli calisir, ayni
+    dosyaya ayni anda yazan iki is parcacigi tek gecici dosyayi paylasinca hedef yarim (bozuk) yazilabiliyordu."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def write_private(path, text):
+    """Anahtar ve token dosyalari: dosya ilk andan itibaren yalniz sahibine aciktir (once yazip sonra chmod degil)."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def append_jsonl(path, row):
@@ -83,6 +117,7 @@ def append_jsonl(path, row):
     with open(path, "a", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(line + "\n")
+        f.flush()      # satir kilit birakilmadan dosyaya iner: kilidi alan okuyucu (bildirim kuyrugu) yarim durum gormez
         fcntl.flock(f, fcntl.LOCK_UN)
 
 

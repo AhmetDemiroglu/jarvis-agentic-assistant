@@ -88,6 +88,32 @@ class Health(unittest.TestCase):
             self.assertEqual(self.run_with(good), (0, 0))
         self.assertEqual(len(self.sent()), 2)                # bir uyari, bir duzeldi: baska mesaj yok
 
+    def test_susturulan_ariza_kalici_olursa_sure_dolunca_bildirilir(self):
+        # Gidip gelen ariza susturulur. Sonra kalici olursa susma suresi (6 saat) dolunca yine de haber verilmeli:
+        # onceden susturulan ariza bir daha hic bildirilmiyordu.
+        self.repair = {}
+        bad, good = [("mic", "Mikrofon", False, "Mikrofon açılamadı.")], [("mic", "Mikrofon", True, "")]
+        self.run_with(bad)
+        self.assertEqual(self.run_with(bad), (1, 0))
+        self.assertEqual(self.run_with(good), (0, 1))
+        self.run_with(bad)
+        self.assertEqual(self.run_with(bad), (0, 0))         # yeniden bozuldu: susturuldu
+        st = self.core.read_json(self.health.STATE)
+        st["last"]["mic"] = st["last"]["mic"] - self.health.AGAIN - 60      # alti saat gecti, ariza suruyor
+        self.core.write_json(self.health.STATE, st)
+        self.assertEqual(self.run_with(bad), (1, 0))
+        self.assertEqual(self.run_with(bad), (0, 0))         # ayni ariza icin her kontrolde yeniden yazilmaz
+
+    def test_onarim_yalniz_jarvisin_kendi_surecini_hedefler(self):
+        import re
+        pat = self.health._proc_pattern("listener.py")
+        mine = "/opt/python/Python.app/Contents/MacOS/Python %s" % os.path.join(self.core.REPO, "voice", "listener.py")
+        self.assertTrue(re.search(pat, mine))
+        self.assertTrue(re.search(pat, mine.replace("MacOS/Python", "bin/python3.11")))
+        for other in ("vim voice/listener.py", "claude -p voice/listener.py dosyasini duzelt",
+                      "/usr/bin/python3 /baska/yer/voice/listener.py", mine + " --deneme"):
+            self.assertFalse(re.search(pat, other), other)
+
     def test_kaldirilan_kontrolun_eski_uyarisi_duzeldi_diye_yazilmaz(self):
         self.core.write_json(self.health.STATE, {"told": {"duplex": 1.0}, "fails": {"duplex": 8}})
         self.assertEqual(self.run_with([("barge", "Söz kesme: sesle (kulaklık)", True, "")]), (0, 0))

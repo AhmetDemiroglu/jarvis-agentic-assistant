@@ -90,7 +90,7 @@ def checks():
         if presence.conf()["enabled"] and voice.get("enabled"):
             import subprocess
             st = presence.state()
-            run = subprocess.run(["/usr/bin/pgrep", "-f", "voice/presence.py"], capture_output=True).returncode == 0
+            run = subprocess.run(["/usr/bin/pgrep", "-f", _proc_pattern("presence.py")], capture_output=True).returncode == 0
             add("camera", "Kamera", run and st.get("camera", "ok") == "ok",
                 "Kamera süreci çalışmıyor." if not run else "Kamera açılamıyor (%s): izin ya da kamera başka uygulamada." % st.get("camera"))
     except Exception:  # noqa: BLE001
@@ -119,9 +119,16 @@ def _busy():
     return v.get("state") in ("listening", "thinking", "speaking") and time.time() - float(v.get("ts", 0)) < 5
 
 
-def _kill(pattern):
+def _proc_pattern(name):
+    """Jarvis'in kendi sureci: `<python> <repo>/voice/<name>`. Yalniz dosya adina bakmak, komut satirinda o ad gecen baska
+    bir sureci (o dosyayi acmis baska bir program, gorev metninde adi gecen bir oturum) da eslestirir ve kapatirdi."""
+    import re
+    return "ython[^ ]* %s$" % re.escape(os.path.join(core.REPO, "voice", name))
+
+
+def _kill(name):
     import subprocess
-    r = subprocess.run(["/usr/bin/pkill", "-f", pattern], capture_output=True)
+    r = subprocess.run(["/usr/bin/pkill", "-f", _proc_pattern(name)], capture_output=True)
     return r.returncode == 0
 
 
@@ -133,12 +140,12 @@ def restart_listener():
         os.unlink(core.p("state", "duplex-failed.json"))     # yanki giderici bir sonraki acilista yeniden denensin
     except OSError:
         pass
-    return "ses dinleyiciyi yeniden başlattım" if _kill("voice/listener.py") else None
+    return "ses dinleyiciyi yeniden başlattım" if _kill("listener.py") else None
 
 
 def restart_camera():
     """Kamera surecini kapatir: dinleyici 30 saniye icinde yenisini acar."""
-    return "kamera sürecini yeniden başlattım" if _kill("voice/presence.py") else None
+    return "kamera sürecini yeniden başlattım" if _kill("presence.py") else None
 
 
 def restart_dispatcher():
@@ -210,6 +217,11 @@ def tick(repair=None):
                 hushed.append(key)
                 core.event("health", "Yineleyen sorun, yeniden bildirilmedi: %s" % name)
                 continue
+            last[key] = core.now()
+            new.append("- **%s:** %s%s" % (name, fix, (" Denedim: %s, düzelmedi." % tried[key]) if key in tried else ""))
+        elif key in hushed and core.now() - float(last.get(key, 0)) >= AGAIN:
+            # Susturulan sorun hala suruyor ve susma suresi doldu: artik gidip gelen bir ariza degil, kalici. Bildirilir.
+            hushed.remove(key)
             last[key] = core.now()
             new.append("- **%s:** %s%s" % (name, fix, (" Denedim: %s, düzelmedi." % tried[key]) if key in tried else ""))
     live = {r[0] for r in rows}

@@ -130,6 +130,8 @@ def prepare(project_query, model, task):
         return 1, "Model gecersiz: %s. Secenekler: %s. Kullaniciya sor." % (model, ", ".join(models))
     if not task or not task.strip():
         return 1, "Gorev metni bos."
+    if len(task.strip()) > 2000:
+        return 1, "Gorev metni cok uzun (en fazla 2000 karakter): onay mesajinda tamami gorunmeli."
     sid = secrets.token_hex(3)
     short = pr.get("short") or _norm(pr["name"]).replace(" ", "-")
     branch = "jarvis/%s-%s" % (short, sid)
