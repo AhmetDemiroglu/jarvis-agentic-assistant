@@ -225,10 +225,11 @@ class AutoReply(Base):
         text, n = self.run_(self.LINE.replace("TASLAK |", "**TASLAK** |").replace("Merhaba", "**Merhaba**"))
         self.assertEqual((text, n), ("Ozet satiri", 1))
         self.assertNotIn("**", self.pending()[0]["text"])
-        said = cc._spoken("x", "**Sonuc:** bitti\n- madde\n- **SORU:** devam mi?")
+        short, said = cc._spoken("x", "**Sonuc:** bitti\n- madde\n- **SORU:** devam mi?")     # duyuru sorar, metin istenirse okunur
+        self.assertIn("cevap bekliyor", short)
         self.assertIn("Sonuc: bitti", said)
-        self.assertIn("Sana şunu soruyor: devam mi?", said)
-        self.assertNotIn("*", said)
+        self.assertIn("SORU: devam mi?", said)
+        self.assertNotIn("*", short + said)
 
     def test_harfsiz_turkce_duzeltilir_ya_da_sunulmaz(self):
         bad = self.LINE.replace("yarın 10:00 uygun.", "bugun donecegim.").replace("@@", "@@")

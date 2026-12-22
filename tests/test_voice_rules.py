@@ -26,6 +26,31 @@ class Rules(unittest.TestCase):
                   "Bilgisayarı kapatmadan önce maillerime bakar mısın"):
             self.assertFalse(listener.is_sleep(t), t)
 
+    def test_uzun_metin_cumle_ortasinda_kesilmez(self):
+        text = "Birinci cümle burada biter. " * 60
+        out = listener.cut_sentences(text, 400)
+        self.assertLessEqual(len(out), 400 + 25)
+        self.assertTrue(out.endswith("biter. Devamı telefonunda."), out[-60:])
+        self.assertTrue(listener.cut_sentences(text, 400, tail="").endswith("biter."))
+        self.assertEqual(listener.cut_sentences("Kısa metin.", 400), "Kısa metin.")
+
+    def test_duyurudan_sonraki_cevap(self):
+        import time
+        self.assertIsNone(listener.offer_answer("evet"))                    # bekleyen duyuru yok
+        listener.OFFER.update(detail="Üç dosya değişti. Testler geçti.", until=time.time() + 60, read=False)
+        for t in ("Evet", "oku bakalım", "Tamam, anlat.", "özet geç", "tabii"):
+            self.assertEqual(listener.offer_answer(t), "oku", t)
+        for t in ("hayır", "gerek yok", "şimdi değil", "sonra bakarım", "Gerek yok. Teşekkürler."):
+            self.assertEqual(listener.offer_answer(t), "gec", t)
+        self.assertEqual(listener.offer_answer("hangi dosyalar değişti peki bu oturumda"), "soru")
+        # "tamam" ile baslayan istek evet degildir: ozet yeniden okunmaz, istek beyne gider (22 Aralik kaydi)
+        self.assertEqual(listener.offer_answer("Tamam oturuma sorunun çözüldüğünü iletir misin?"), "soru")
+        listener.OFFER["read"] = True                                       # ozet bir kez okundu: bir daha okunmaz
+        for t in ("tamam", "evet", "oku", "gerek yok"):
+            self.assertEqual(listener.offer_answer(t), "soru", t)
+        listener.OFFER["until"] = time.time() - 1
+        self.assertIsNone(listener.offer_answer("evet"))                    # suresi gecen teklif sorulmamis sayilir
+
     def test_ayni_cumlenin_tekrari_uydurma_sayilir(self):
         self.assertTrue(listener.looped("Jarvis, bu arada. Jarvis, bu arada. Jarvis, bu arada. Jarvis, bu arada. Jarvis, bu arada."))
         self.assertFalse(listener.looped("Jarvis, bu arada. Maillerime bakar mısın?"))

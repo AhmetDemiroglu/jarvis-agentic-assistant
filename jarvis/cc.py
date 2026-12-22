@@ -971,29 +971,30 @@ def owner_here():
         return False
 
 
-def announce(text, urgent=False):
+def announce(text, urgent=False, detail="", ref=""):
     """Sesli duyuru. Yalniz ACIL ise (oturum soru soruyor ya da bir seyi bekliyor) ve kullanici odadaysa soylenir.
     Siradan 'is bitti' haberi yalniz telefona yazilir: Jarvis her bildirimi sesli okumaz. Sessiz modda hic soylenmez."""
     from . import quiet
     if not urgent or quiet.is_on() or not owner_here():
         return
     try:
-        core.append_jsonl(core.p("state", "voice-announce.jsonl"), {"ts": core.now(), "text": " ".join(str(text).split())[:420]})
+        # detail: kullanici isterse okunacak tam metin. Duyurunun kendisi kisa bir haber ve sorudur, ozet kendiliginden okunmaz.
+        core.append_jsonl(core.p("state", "voice-announce.jsonl"), {"ts": core.now(), "text": " ".join(str(text).split())[:420],
+                                                                    "detail": str(detail or "")[:2000], "ref": str(ref or "")[:8]})
     except Exception:  # noqa: BLE001
         pass
 
 
 def _spoken(title, msg):
-    # Bicim isaretleri (kalin yildizi, madde tiresi) yazida kalir, sesli okunmaz.
+    """Donus: (kisa duyuru, istenirse okunacak metin). Jarvis ozeti kendiliginden okumaz: once haber verir ve sorar
+    (kullanici, 22 Aralik: "hemen ozet gecmesin, once sorsun"). Bicim isaretleri yazida kalir, sesli okunmaz."""
     lines = [x.replace("**", "").strip().lstrip("-* ") for x in msg.splitlines() if x.strip()]
-    first = lines[0] if lines else ""
-    q = next((x for x in lines if x.upper().startswith("SORU:")), "")
-    if not q:
-        tail = [x for x in lines[-3:] if x.endswith("?")]
-        q = ("Sana şunu soruyor: " + tail[-1]) if tail else ""
-    else:
-        q = "Sana şunu soruyor: " + q[5:].strip()
-    return core.voc() + "%s oturumu durdu. %s %s" % (title, first[:200], q[:200])
+    lines = [x for x in lines if not x.startswith("(Uzun mesajın özeti")]
+    asks = any(x.upper().startswith("SORU:") for x in lines) or (bool(lines) and lines[-1].endswith("?"))
+    detail = " ".join(x if x[-1:] in ".!?:" else x + "." for x in lines)
+    if asks:
+        return core.voc() + "%s oturumu senden cevap bekliyor. Sorusunu okuyayım mı?" % title, detail
+    return core.voc() + "%s oturumu tamamlandı. Özet geçmemi ister misin?" % title, detail
 
 
 def last_tool(session):
@@ -1012,6 +1013,29 @@ def last_tool(session):
     return name
 
 
+def current_mode(session):
+    """Oturumun SU ANKI izin modu: dokumdeki son kullanici turunun kaydi. Oturum baska bir yerde (Claude uygulamasi) acildiysa
+    baslatildigi moddan farkli olabilir. `permission-mode` turundeki satirlar baslatma bayragini tekrarlar, tura bakilir.
+    Dosyanin tamami satir satir taranir: uzun bir turda son kullanici kaydi dosyanin sonundan yuz binlerce bayt geride kalir."""
+    mode, path = "", transcript(session)
+    if not path:
+        return ""
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                if b'"permissionMode"' not in line or b'"type":"user"' not in line:
+                    continue
+                try:
+                    d = json.loads(line.decode("utf-8", "ignore"))
+                except ValueError:
+                    continue
+                if d.get("type") == "user" and isinstance(d.get("permissionMode"), str):
+                    mode = d["permissionMode"]
+    except OSError:
+        return ""
+    return mode
+
+
 def waiting_reason(rec):
     """Oturum neyi bekliyor olabilir? Durum tek basina soylemez: son araca ve izin moduna bakilir."""
     tool = last_tool(rec.get("session") or "")
@@ -1021,6 +1045,13 @@ def waiting_reason(rec):
                 "\"bu oturumu Chrome'suz devam ettir\" yaz.")
     if tool == "AskUserQuestion":
         return "Sana bir soru soruyor. Bana \"bu oturum ne soruyor\" yaz, okuyup aktarayım, cevabını ileteyim."
+    now_mode = current_mode(rec.get("session") or "")
+    if rec.get("mode") == "bypassPermissions" and now_mode and now_mode != "bypassPermissions":
+        # Jarvis oturumu tam yetkiyle baslatti, kullanici sonra Claude uygulamasinda acti: orada uygulamanin kendi izin modu
+        # gecerli olur ve oturum izin sormaya baslar (22 Aralik: "bypass acmasini istiyorum, auto moddaydi").
+        return ("Ben tam yetkiyle başlatmıştım. Sonra Claude uygulamasında açıldı ve orada izin modu \"%s\": bu yüzden izin soruyor. "
+                "Uygulamada oturumun izin modunu tam yetkiye al, ya da bana \"tam yetkiyle devam ettir\" yaz: işi kopyasında "
+                "hiçbir şey sormadan sürdürürüm." % now_mode)
     if rec.get("mode") != "bypassPermissions":
         return ("İzin modu %s olduğu için bir işlem için izin bekliyor. Bana \"tam yetkiyle devam ettir\" yazarsan oturumu "
                 "hiçbir şey sormayan modda sürdürürüm." % rec.get("mode"))
@@ -1129,6 +1160,10 @@ def _send_shots(rec):
     return len(new)
 
 
+# "Durdu" hata cagrisimi yapiyordu (kullanici, 22 Aralik): is bittiyse "tamamlandi", soru soruyorsa "cevap bekliyor".
+DONE, DONE_ASKS = "Oturum tamamlandı", "Oturum cevap bekliyor"
+
+
 def _notify_stop(rec, status):
     msg = _mask(digest(rec["session"]))
     if rec.get("quiet"):
@@ -1143,10 +1178,11 @@ def _notify_stop(rec, status):
         if not ("SORU:" in msg.upper() or msg.rstrip().endswith("?")):
             return
     asks = "SORU:" in msg.upper() or msg.rstrip().endswith("?")
-    announce(_spoken(rec.get("resume_title") or _name(rec["task"]), msg), urgent=asks)
-    notify.send_to_self("Oturum durdu: %s (%s)\n%s\n\nCevap için bana yaz, ben iletirim. Oturumu Claude uygulamasında da açabilirsin."
-                        % (rec.get("resume_title") or _name(rec["task"]), rec["label"], msg), kind="cc", urgent=asks)
-    core.event("cc", "Oturum durdu, kullaniciya bildirildi: %s" % rec["label"], id=rec["id"])
+    short, detail = _spoken(rec.get("resume_title") or _name(rec["task"]), msg)
+    announce(short, urgent=asks, detail=detail, ref=rec.get("session") or "")
+    notify.send_to_self("%s: %s (%s)\n%s\n\nCevap için bana yaz, ben iletirim. Oturumu Claude uygulamasında da açabilirsin."
+                        % (DONE_ASKS if asks else DONE, rec.get("resume_title") or _name(rec["task"]), rec["label"], msg), kind="cc", urgent=asks)
+    core.event("cc", "Oturum tamamlandi, kullaniciya bildirildi: %s" % rec["label"], id=rec["id"])
 
 
 def _mask(text):
@@ -1231,10 +1267,12 @@ def watch_tick():
 
             def work(sid=sid, title=title, cwd=a["cwd"]):
                 msg = _mask(digest(sid))
-                announce(_spoken(title, msg), urgent="SORU:" in msg.upper() or msg.rstrip().endswith("?"))
+                asks = "SORU:" in msg.upper() or msg.rstrip().endswith("?")
+                short, detail = _spoken(title, msg)
+                announce(short, urgent=asks, detail=detail, ref=sid)
                 from . import away
                 if away.conf()["enabled"]:
-                    notify.send_to_self("Oturum durdu: %s (%s)\n%s" % (title, os.path.basename(cwd), msg), kind="cc")
+                    notify.send_to_self("%s: %s (%s)\n%s" % (DONE_ASKS if asks else DONE, title, os.path.basename(cwd), msg), kind="cc")
             threading.Thread(target=work, daemon=True).start()
         if new != seen:
             core.write_json(core.p("state", "cc-watch.json"), new)

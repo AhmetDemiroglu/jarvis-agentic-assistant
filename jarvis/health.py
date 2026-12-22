@@ -20,6 +20,15 @@ def _age(path):
         return None
 
 
+def _queue_age():
+    """Bekleyen bildirim kac saniyedir gonderilemiyor? Kuyruk yerinde bosaltilir, dosya durur: bos dosya takilma degildir."""
+    path = core.p("state", "send-queue.jsonl")
+    try:
+        return (time.time() - os.path.getmtime(path)) if os.path.getsize(path) else None
+    except OSError:
+        return None
+
+
 def _port(port):
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=1.5):
@@ -60,7 +69,7 @@ def checks():
         pass
     add("dispatcher", "Mesaj dinleyici", _pid_alive(core.p("state", "dispatcher.pid")),
         "Çalışmıyor: gözetmen yeniden başlatmalı. Olmazsa `jarvis restart`.")
-    q = _age(core.p("state", "send-queue.jsonl"))
+    q = _queue_age()
     add("queue", "Bildirim gönderimi", q is None or q < 180, "Bildirimler %d saniyedir gönderilemiyor." % int(q or 0))
     try:
         from . import channel

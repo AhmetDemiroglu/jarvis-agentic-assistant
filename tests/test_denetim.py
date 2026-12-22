@@ -271,6 +271,56 @@ class SmallRules(Base):
         self.assertTrue(cc.SAFE_BASH_RE.match("jarvis meeting list"))
         self.assertTrue(cc.SAFE_BASH_RE.match("jarvis meeting remind son hepsi --at 10:00"))
 
+    def test_oturum_duyurusu_once_sorar_ozeti_kendiliginden_okumaz(self):
+        self._mod()
+        from jarvis import cc
+        short, detail = cc._spoken("Stok sayımı", "**Üç dosya değişti.**\n- Testler geçti\n- Rapor yazıldı")
+        self.assertIn("tamamlandı", short)
+        self.assertIn("ister misin", short)
+        self.assertNotIn("durdu", short)
+        self.assertNotIn("Testler", short)
+        self.assertEqual(detail, "Üç dosya değişti. Testler geçti. Rapor yazıldı.")
+        short, detail = cc._spoken("Stok sayımı", "Taslak hazır.\nSORU: Canlıya alayım mı?")
+        self.assertIn("cevap bekliyor", short)
+        self.assertIn("Canlıya alayım mı?", detail)
+
+    def test_bekliyor_bildirimi_oturumun_su_anki_modunu_soyler(self):
+        # Jarvis tam yetkiyle baslatir. Oturum sonra Claude uygulamasinda acilirsa oradaki mod gecerli olur ve izin sorar:
+        # bildirim "tam yetki modunda ama bekliyor" demek yerine nedenini soylemeli.
+        self._mod()
+        from jarvis import cc
+        sid = "11111111-2222-3333-4444-555555555555"
+        d = tempfile.mkdtemp(prefix="jarvis-dokum-")
+        self.addCleanup(shutil.rmtree, d, True)
+        rows = [{"type": "permission-mode", "permissionMode": "bypassPermissions"},
+                {"type": "user", "permissionMode": "bypassPermissions", "entrypoint": "cli", "message": {"content": "is"}},
+                {"type": "user", "permissionMode": "default", "entrypoint": "claude-desktop", "message": {"content": "devam"}},
+                {"type": "permission-mode", "permissionMode": "bypassPermissions"}]
+        path = os.path.join(d, sid + ".jsonl")
+        with open(path, "w") as f:
+            f.write("".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows))
+        real = cc.transcript
+        cc.transcript = lambda s_: path if s_ == sid else None
+        self.addCleanup(setattr, cc, "transcript", real)
+        self.assertEqual(cc.current_mode(sid), "default")
+        why = cc.waiting_reason({"session": sid, "mode": "bypassPermissions"})
+        self.assertIn("Claude uygulamasında açıldı", why)
+        self.assertIn("tam yetkiyle devam ettir", why)
+        self.assertEqual(cc.current_mode("yok"), "")
+
+    def test_bos_kuyruk_dosyasi_saglik_kontrolunde_takilma_sayilmaz(self):
+        # Kuyruk yerinde bosaltildigi icin dosya durur. Eski, bos dosya "bildirimler gonderilemiyor" uyarisi yazdirmamali.
+        self._mod()
+        from jarvis import core, health, notify
+        os.makedirs(os.path.join(self.home, "state"), exist_ok=True)
+        q = core.p("state", notify.QUEUE)
+        open(q, "w").close()
+        os.utime(q, (time.time() - 900, time.time() - 900))
+        self.assertIsNone(health._queue_age())
+        core.append_jsonl(q, {"ts": core.iso(), "kind": "info", "text": "bekleyen"})
+        os.utime(q, (time.time() - 900, time.time() - 900))
+        self.assertGreater(health._queue_age(), 800)
+
     def test_bildirim_kuyrugu_bosaltilirken_yazilan_satir_kaybolmaz(self):
         self._mod()
         from jarvis import core, notify
