@@ -51,7 +51,8 @@ def webmail():
 
 READ_RULE = ("Yalnizca gelen kutusu LISTESINI oku: sayfayi ac, get_page_text ile ilk ekrandaki listeyi al, okunmamis iletilerin "
              "gonderen, konu, TARIH ve onizleme satirini dondur. Tek tek ileti ACMA, eski iletilere kaydirma, baska klasore girme. "
-             "Bir kutu icin en fazla uc arac cagrisi, ekran goruntusu yok. Birden fazla kutu varsa her biri icin ayri browser ajanini AYNI ANDA cagir.")
+             "Liste bos ya da yukleniyor gorunurse (Outlook gec acilir) bir kez `computer` wait ile 4 saniye bekle ve listeyi yeniden oku: "
+             "bos sayfayi 'ileti yok' diye raporlama. Bir kutu icin en fazla bes arac cagrisi, ekran goruntusu yok. Birden fazla kutu varsa her biri icin ayri browser ajanini AYNI ANDA cagir.")
 
 
 def imap_names():
@@ -67,13 +68,48 @@ def web_only(failed=()):
     return [r for r in webmail() if not imap.covers(r["url"]) or any(hosts(r).endswith(d) for d in failed)]
 
 
+def scheduled_web(kind, failed=()):
+    """Zamanlanmis isin (brief: sabah ozeti, away: disaridayim) tarayiciyla bakacagi kutular: kutu basina ayara gore
+    (Ayarlar, HESAPLAR, KUTULARA NE ZAMAN BAKILSIN). 22 Aralik: sabah ozeti Outlook sayfasi yuklenmeden bos dondu,
+    kullanici o kutuya her sabah bakilmasini istemiyordu, kutu adinin yerine not yazmisti."""
+    from . import mail
+    return [r for r in web_only(failed) if mail.when(r["name"], kind)]
+
+
+def when_rows():
+    """Ayar ekrani icin okunan her kutu: Gmail, kayitli parolayla (IMAP) okunanlar, tarayicidan okunanlar. Ad ayni ise tek satir."""
+    from . import imap, mail
+    rows, seen = [], set()
+    for name, how in [("Gmail", "kişisel")] + [(r["name"], "IMAP") for r in imap.boxes()] + [(r["name"], "tarayıcı") for r in web_only()]:
+        key = mail._norm(name)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({"name": name, "how": how, "brief": mail.when(name, "brief"), "away": mail.when(name, "away")})
+    return rows
+
+
 def webmail_text():
-    direct, rows = imap_names(), web_only()
+    from . import mail
+    names, rows = imap_names(), web_only()
+    direct = [n for n in names if not mail.ask_only(n)]
+    asked_imap = [n for n in names if mail.ask_only(n)]
+    asked = asked_imap + [r["name"] for r in rows if mail.ask_only(r["name"])]
+    if not (names or rows):
+        return _web_text(rows)
+    out = []
     if direct:
-        head = ("Giris gerekmeden okunan hesaplar: %s. Bunlar icin tarayici ACMA: Agent araci, subagent_type work-mail-reader."
-                % ", ".join(direct))
-        return head if not rows else head + "\n\nTarayicidan okunanlar:\n" + _web_text(rows)
-    return _web_text(rows)
+        out.append("Giris gerekmeden okunan hesaplar: %s. Bunlar icin tarayici ACMA: Agent araci, subagent_type work-mail-reader."
+                   % ", ".join(direct))
+    if asked:
+        out.append("YALNIZ ADIYLA SORULUNCA okunan kutular: %s. Bunlara yalniz kullanici kutunun adini anarak bakmani istediyse bak "
+                   "(or. '%s mailine bak'). 'Maillerime bak', 'is maillerime bak' gibi genel istekte bu kutulari ACMA ve alt ajana "
+                   "adlarini verme, cevabin sonuna tek satir ekle: '%s kutusuna istersen bakarim'.%s"
+                   % (", ".join(asked), asked[0], ", ".join(asked),
+                      (" Adiyla istenirse %s icin: work-mail-reader, `jarvis mail inbox <ad>`." % ", ".join(asked_imap)) if asked_imap else ""))
+    if rows:
+        out.append("Tarayicidan okunanlar:\n" + _web_text(rows))
+    return "\n\n".join(out)
 
 
 def _web_text(rows):
@@ -105,7 +141,7 @@ def set_enabled(on):
         return "Disaridayim modu kapandi."
     text = ("Disaridayim modu acik: ilk rapor iki uc dakika icinde, sonra her %d dakikada bir telefonuna gelir."
             % c["interval_minutes"])
-    if webmail() and not chrome_running():
+    if scheduled_web("away") and not chrome_running():
         text += " UYARI: Chrome kapali, is ve okul kutularina bakilamaz. Chrome acik kalmali."
     return text
 
@@ -171,9 +207,9 @@ def _minutes():
 
 
 def work_check():
-    """Is ve okul kutularinda yeni okunmamis ileti sayisi (IMAP, modelsiz)."""
+    """Is ve okul kutularinda yeni okunmamis ileti sayisi (IMAP, modelsiz). Disaridayimda bakilmayan kutu acilmaz."""
     from . import imap
-    return imap.check(_minutes())
+    return imap.check(_minutes(), "away")
 
 
 def work_text(work):
@@ -228,10 +264,15 @@ FORMAT_RULE = ("Bicim: satirlar kisa, her satir tek fikir. Onemli etiketleri **k
 
 def prompt(work=()):
     mins = _minutes()
-    web = web_only([r["from"].split("@")[1] for r, n, _ in work if n is None])
-    parts = ["kullanici disarida. Son %d dakikada gelen onemli mailleri ozetle." % mins,
-             "1) Agent araciyla mail-reader alt ajanini cagir: son %d dakikada gelen okunmamis Gmail iletileri." % mins]
+    from . import mail
+    web = scheduled_web("away", [r["from"].split("@")[1] for r, n, _ in work if n is None])
     fresh = [r["name"] for r, n, _ in work if n]
+    gmail = mail.when("Gmail", "away")
+    if not (gmail or fresh or web):
+        return None          # bakilacak kutu yok: model cagrilmaz
+    parts = ["kullanici disarida. Son %d dakikada gelen onemli mailleri ozetle." % mins]
+    if gmail:
+        parts.append("1) Agent araciyla mail-reader alt ajanini cagir: son %d dakikada gelen okunmamis Gmail iletileri." % mins)
     if fresh:
         parts.append("1b) Agent araciyla work-mail-reader alt ajanini cagir: son %d dakikada gelen okunmamis is ve okul iletileri. "
                      "Hesaplar: %s. Komut: jarvis mail inbox <hesap> --minutes %d. Bir kisiden gelen her iletiyi "

@@ -102,6 +102,8 @@
   .f input[type=number], .f input[type=password] { width: 100%; background: #07131a; border: 1px solid var(--line); padding: 8px; }
   .f.sw { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .f.sw label { margin: 0; }
   .tog { flex: 0 0 96px; } .tog.on { color: var(--green); border-color: var(--green); }
+  .mw { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; } .mw .tog { flex: 0 0 150px; padding-left: 6px; padding-right: 6px; }
+  .mw-name { flex: 1; min-width: 0; overflow-wrap: anywhere; } .mw-name small { display: block; color: var(--dim); font-size: 10px; margin-top: 2px; }
   .btn.on { color: var(--green); border-color: var(--green); } .btn:disabled { opacity: .55; cursor: default; }
   .inline { display: flex; gap: 8px; } .inline .btn { flex: 0 0 90px; }
   .chip { display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--line); padding: 5px 8px; margin-bottom: 5px; }
@@ -269,6 +271,9 @@
       <textarea id="wm_rows" placeholder="Ad | https://adres"></textarea>
       <small>Her satır: ad, dikey çizgi, adres. Jarvis kutuları Chrome'daki açık oturumunla okur, yazamaz.</small>
       <div class="row"><button class="btn" id="wm_save">KUTULARI KAYDET</button></div></div>
+    <div class="f" style="margin-top:20px"><label>KUTULARA NE ZAMAN BAKILSIN</label>
+      <div id="mw_rows"></div>
+      <small>SABAH sabah özetini, DIŞARIDA dışarıdayım kontrolünü ve uzun yokluk bildirimini kapsar. İkisi de kapalıysa Jarvis o kutuya yalnız adını anarak sorduğunda bakar ("Outlook mailime bak" gibi). "Maillerime bak" gibi genel istekte açmaz.</small></div>
     <div class="f"><label>GMAIL VE TAKVİM GİRİŞİ</label>
       <small>Bağlantı claude.ai hesabından gelir: <a href="https://claude.ai/settings/connectors">claude.ai/settings/connectors</a>. Claude girişi düşerse Terminal'de <b>claude</b> açıp <b>/login</b> yaz.</small></div>
     <div class="row"><button class="btn" id="b_restart">DISPATCHER'I YENİDEN BAŞLAT</button></div>
@@ -532,6 +537,7 @@ async function loadSettings(keepProject) {
   $("a_idle_notice_minutes").value = S.away.idle_notice_minutes; tog("a_keep_awake", !!S.away.keep_awake);
   drawMail();
   $("wm_rows").value = S.webmail.map(r => r.name + " | " + r.url).join("\n");
+  drawMailWhen();
   $("brief_time").textContent = String(S.brief.hour).padStart(2, "0") + ":" + String(S.brief.minute).padStart(2, "0");
   fill("pr_sel", S.profiles.map(p => [p.short, p.name + " (" + p.stack + ")"]), cur || (S.profiles[0] || {}).short);
   drawProfile(); drawAllow(); drawAccounts(); showFields(); drawChannel();
@@ -681,6 +687,22 @@ $("ml_del").onclick = async () => {
   if (Date.now() - mlDel > 4000) { mlDel = Date.now(); return mailMsg("Silmek için düğmeye bir kez daha bas.", "warn"); }
   mlDel = 0; const r = await mailDo({action: "remove", name: $("ml_sel").value}, "Siliniyor..."); if (r.ok) loadSettings(true);
 };
+function drawMailWhen() {
+  const box = $("mw_rows"); box.textContent = "";
+  for (const r of (S.mail_when || [])) {
+    const row = document.createElement("div"); row.className = "mw";
+    const name = document.createElement("span"); name.className = "mw-name"; name.textContent = r.name;
+    const how = document.createElement("small"); how.textContent = r.how + (!r.brief && !r.away ? " · yalnız sorunca" : "");
+    name.appendChild(how); row.appendChild(name);
+    for (const [kind, label] of [["brief", "SABAH"], ["away", "DIŞARIDA"]]) {
+      const b = document.createElement("button"); b.className = "btn tog" + (r[kind] ? " on" : "");
+      b.textContent = label + ": " + (r[kind] ? "AÇIK" : "KAPALI");
+      b.onclick = async () => { const x = await post("/api/mail-when", {name: r.name, kind, value: !r[kind]}); note(x.ok, "Kaydedildi.", "Kaydedilemedi."); loadSettings(true); };
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  }
+}
 $("wm_save").onclick = async () => { const rows = $("wm_rows").value.split("\n").map(l => l.split("|").map(x => x.trim())).filter(p => p[0]).map(p => ({name: p[0], url: p[1] || ""})); const r = await post("/api/webmail", {rows}); note(r.ok, "Kutular kaydedildi.", "Kaydedilemedi: her satır 'Ad | https://adres' olmalı."); if (r.ok) loadSettings(true); };
 $("b_durum").onclick = async () => { $("drawer").classList.add("open"); await loadSettings(); document.querySelector('.tab[data-t="durum"]').click(); };
 document.querySelectorAll("[data-save]").forEach(b => b.onclick = () => saveSection(b.dataset.save));

@@ -205,6 +205,7 @@ Token `~/.jarvis/telegram/.env` dosyasında durur. Terminalden: `jarvis channel 
 - **Gmail ve Google Calendar:** claude.ai hesabında bağlayıcıları aç. `jarvis doctor` iki satırı da gösterir.
 - **İş ve okul hesabı (IMAP ve SMTP):** AYARLAR, HESAPLAR sekmesinde "Başka hesap ekle" de. Ad, adres, sunucu ve parolayı gir, HESABI KAYDET, sonra BAĞLANTIYI DENE. Parola macOS Anahtar Zinciri'ne gider. Deneme yalnız giriş yapar, mail göndermez.
 - **Tarayıcıda okunan kutular (Outlook web gibi):** aynı sekmede "Ad | https://adres" satırı ekle. Chrome'da o adrese bir kez giriş yap. Jarvis parola yazmaz, oturum düşerse sana söyler.
+- **Kutulara ne zaman bakılsın:** aynı sekmede her kutunun satırında iki düğme var: SABAH (sabah özeti) ve DIŞARIDA (dışarıdayım kontrolü ve uzun yokluk bildirimi). İkisini de kapatırsan Jarvis o kutuya yalnız adını anarak sorduğunda bakar, "maillerime bak" gibi genel istekte açmaz. Microsoft 365 parolayla IMAP girişini kabul etmediği için Outlook kutuları tarayıcıdan okunur. Tarayıcıyla okuma yavaştır, bu kutuları yalnız sorunca okutmak işe yarar.
 
 Bu hesaplardan gönderim her zaman telefonuna gelen onay koduyla yapılır.
 

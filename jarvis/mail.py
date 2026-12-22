@@ -221,6 +221,50 @@ def _file_boxes():
     return rows[:8]
 
 
+WHEN_KINDS = ("brief", "away")      # sabah ozeti, disaridayim kontrolu
+
+
+def _when_conf():
+    data = core.config().get("mail_when")
+    return data if isinstance(data, dict) else {}
+
+
+def when_keys(name):
+    """Ayarin baglandigi kimlikler: hesabin adresi, web kutusunun adresi, bir de ad. Ayar kimlige yazilir ki kutunun adi
+    degisince kaybolmasin (ad degisince 'yalniz sorunca' kutusu sessizce her sabah okunmaya baslamasin)."""
+    from . import away
+    q = _norm(name)
+    keys = [r["from"] for r in boxes() if _norm(r["name"]) == q]
+    keys += [r["url"].rstrip("/") for r in away.webmail() if _norm(r["name"]) == q]
+    return keys + [q]
+
+
+def when(name, kind):
+    """Kutuya bu zamanlanmis iste bakilir mi? Ayar Ayarlar, HESAPLAR'dan kutu basina girilir (`config.json: mail_when`).
+    Kimliklerinden biri kapali diyorsa bakilmaz. Ayar yoksa bakilir: eski davranis bozulmaz."""
+    conf = _when_conf()
+    return not any(isinstance(conf.get(k), dict) and conf[k].get(kind, True) is False for k in when_keys(name))
+
+
+def set_when(name, kind, value):
+    """Ayari kutunun butun kimliklerine yazar (bkz. when_keys)."""
+    if kind not in WHEN_KINDS or not isinstance(value, bool):
+        return False
+    path = core.p("config.json")
+    data = core.read_json(path, {}) or {}
+    conf = data.get("mail_when") if isinstance(data.get("mail_when"), dict) else {}
+    for k in when_keys(name):
+        conf.setdefault(k, {})[kind] = value
+    data["mail_when"] = conf
+    core.write_json(path, data)
+    return True
+
+
+def ask_only(name):
+    """Hicbir zamanlanmis iste bakilmayan kutu: yalniz kullanici adini anarak sorunca okunur, genel istekte de acilmaz."""
+    return not any(when(name, k) for k in WHEN_KINDS)
+
+
 def find_box(name):
     q = _norm(name)
     rows = boxes()

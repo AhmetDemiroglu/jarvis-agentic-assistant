@@ -164,7 +164,7 @@ def _body(msg):
 def _pick(name):
     rows = boxes()
     if mail._norm(name) in ("hepsi", "tumu", ""):
-        return rows
+        return [r for r in rows if not mail.ask_only(r["name"])]    # yalniz adiyla sorulunca okunan kutu genel istekte acilmaz
     row = mail.find_box(name)
     return [r for r in rows if row and r["from"] == row["from"]]
 
@@ -172,7 +172,11 @@ def _pick(name):
 def inbox(name="hepsi", minutes=0, unread=True):
     """Gelen kutusu listesi: hesap, uid, gonderen, konu, tarih, onizleme."""
     rows = _pick(name)
+    skipped = [r["name"] for r in boxes() if r not in rows and mail._norm(name) in ("hepsi", "tumu", "")]
+    note = ("\nNot: %s yalniz kullanici adini anarak sorunca okunur, bu istekte okunmadi." % ", ".join(skipped)) if skipped else ""
     if not rows:
+        if skipped:
+            return 0, note.strip()
         return 2, "IMAP ile okunan boyle bir hesap yok: %s. Okunabilenler: %s" % (
             name, ", ".join(r["name"] for r in boxes()) or "yok")
     out, bad = [], 0
@@ -199,7 +203,7 @@ def inbox(name="hepsi", minutes=0, unread=True):
         finally:
             if c:
                 _close(c)
-    return (1 if bad == len(rows) else 0), "\n".join(out)
+    return (1 if bad == len(rows) else 0), "\n".join(out) + note
 
 
 def read(name, uid):
@@ -225,10 +229,11 @@ def read(name, uid):
             _close(c)
 
 
-def check(minutes):
-    """Modelsiz on kontrol: [(hesap, yeni okunmamis uid listesi ya da None, hata)]. Yeni ileti yoksa model hic cagrilmaz."""
+def check(minutes, kind="away"):
+    """Modelsiz on kontrol: [(hesap, yeni okunmamis uid listesi ya da None, hata)]. Yeni ileti yoksa model hic cagrilmaz.
+    Bu iste bakilmamasi ayarlanan kutu (Ayarlar, HESAPLAR) hic acilmaz."""
     res = []
-    for row in boxes():
+    for row in [r for r in boxes() if mail.when(r["name"], kind)]:
         c = None
         try:
             c = _connect(row)

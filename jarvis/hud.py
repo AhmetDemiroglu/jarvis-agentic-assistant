@@ -284,6 +284,27 @@ def _away_conf():
     return {k: away.conf().get(k) for k in AWAY}
 
 
+def _mail_when():
+    from . import away
+    try:
+        return away.when_rows()
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def set_mail_when(name, kind, value):
+    """Kutuya hangi zamanlanmis iste bakilacagi (Ayarlar, HESAPLAR). Yalniz listede gorunen kutu ve bilinen is kabul edilir."""
+    from . import mail
+    if kind not in mail.WHEN_KINDS or not isinstance(value, bool) or not isinstance(name, str):
+        return False
+    if mail._norm(name) not in {mail._norm(r["name"]) for r in _mail_when()}:
+        return False
+    if not mail.set_when(name, kind, value):
+        return False
+    core.event("settings", "%s: %s %s" % (name, "sabah ozeti" if kind == "brief" else "disaridayim", "acik" if value else "kapali"))
+    return True
+
+
 def _webmail():
     from . import away
     return away.webmail()
@@ -319,7 +340,7 @@ def settings():
             "cc": _cc_conf(),
             "away": _away_conf(),
             "presence": _presence(),
-            "webmail": _webmail(), "mail": _mail_accounts(),
+            "webmail": _webmail(), "mail_when": _mail_when(), "mail": _mail_accounts(),
             "channel": _channel.status(),
             "brief": {"enabled": bool(cfg["morning_brief"].get("enabled")), "hour": cfg["morning_brief"].get("hour"),
                       "minute": cfg["morning_brief"].get("minute")},
@@ -622,6 +643,8 @@ class Handler(BaseHTTPRequestHandler):
             done = face_action(body.get("action"))
         elif self.path == "/api/webmail":
             done = set_webmail(body.get("rows"))
+        elif self.path == "/api/mail-when":
+            done = set_mail_when(body.get("name"), body.get("kind"), body.get("value"))
         elif self.path == "/api/toggle":
             done = set_toggle(body.get("name"), body.get("value"))
         elif self.path == "/api/allowlist":

@@ -43,6 +43,7 @@ class Reading(unittest.TestCase):
     def setUp(self):
         self.box = FakeBox()
         for target, name, val in ((mail, "boxes", lambda: [S4, OKUL, M365]), (mail, "has_secret", lambda a: True),
+                                  (mail, "_when_conf", lambda: {}),
                                   (imap, "_connect", lambda row: self.box)):
             p = mock.patch.object(target, name, val)
             p.start()
@@ -89,6 +90,76 @@ class Reading(unittest.TestCase):
             self.assertIn("work-mail-reader", text)
             self.assertIn("Ornek okunamadi", away.work_text(work))
             self.assertIn("Okul 1 yeni", away.work_text(work))
+
+    def test_kutu_basina_ayar_zamanlanmis_isleri_ve_genel_istegi_yonetir(self):
+        from jarvis import cli
+        web = [{"name": "Bulut", "url": "https://outlook.office.com/mail/"}]
+        conf = {"bulut": {"brief": False, "away": False}, "okul": {"brief": False}, "gmail": {"away": False}}
+        with mock.patch.object(away, "webmail", lambda: web), mock.patch.object(mail, "_when_conf", lambda: conf):
+            self.assertTrue(mail.ask_only("Bulut"))
+            self.assertFalse(mail.ask_only("Okul"))
+            # Disaridayim: Bulut ve Gmail acilmaz, Okul ayari yalniz sabah ozetini kapatir
+            work = imap.check(300, "away")
+            self.assertEqual([r["name"] for r, _, _ in work], ["Ornek", "Okul"])
+            text = away.prompt(work)
+            self.assertNotIn("outlook.office.com", text)
+            self.assertNotIn("okunmamis Gmail iletileri", text)
+            self.assertIn("work-mail-reader", text)
+            # Sabah ozeti: Okul ve Bulut yok, Ornek adiyla gecer
+            steps = cli._webmail_steps()
+            self.assertIn("Hesaplar: Ornek.", steps)
+            self.assertNotIn("outlook.office.com", steps)
+            # Kullanici sorunca: adres ve "yalniz adiyla" kurali gelir
+            text = away.webmail_text()
+            self.assertIn("outlook.office.com", text)
+            self.assertIn("YALNIZ ADIYLA SORULUNCA okunan kutular: Bulut", text)
+            # Ayar ekrani satirlari
+            self.assertEqual([(r["name"], r["brief"], r["away"]) for r in away.when_rows()],
+                             [("Gmail", True, False), ("Ornek", True, True), ("Okul", False, True), ("Bulut", False, False)])
+        with mock.patch.object(away, "webmail", lambda: web):
+            self.assertIn("outlook.office.com", away.prompt(imap.check(300)))      # ayar yoksa eski davranis
+            self.assertIn("outlook.office.com", cli._webmail_steps())
+
+    def test_yalniz_sorunca_kutu_genel_istekte_okunmaz_adiyla_okunur(self):
+        with mock.patch.object(mail, "_when_conf", lambda: {"okul": {"brief": False, "away": False}}):
+            code, out = imap.inbox("hepsi")
+            self.assertEqual(code, 0)
+            self.assertIn("== Ornek", out)
+            self.assertNotIn("== Okul", out)
+            self.assertIn("Not: Okul yalniz kullanici adini anarak sorunca okunur", out)
+            code, out = imap.inbox("Okul")
+            self.assertEqual(code, 0)
+            self.assertIn("== Okul", out)
+            self.assertNotIn("Not:", out)
+
+    def test_yalniz_sorunca_imap_kutusu_ajana_ayri_soylenir(self):
+        with mock.patch.object(mail, "_when_conf", lambda: {"okul": {"brief": False, "away": False}}), \
+                mock.patch.object(away, "webmail", lambda: []):
+            text = away.webmail_text()
+            self.assertIn("Giris gerekmeden okunan hesaplar: Ornek.", text)        # Okul olagan listede yok
+            self.assertIn("YALNIZ ADIYLA SORULUNCA okunan kutular: Okul", text)
+            self.assertIn("Adiyla istenirse Okul icin: work-mail-reader", text)
+            self.assertEqual([r["name"] for r, _, _ in imap.check(300, "away")], ["Ornek"])
+
+    def test_ayar_kutunun_kimligine_baglidir_ad_degisince_kaybolmaz(self):
+        web = [{"name": "Bulut", "url": "https://outlook.office.com/mail/"}]
+        with mock.patch.object(away, "webmail", lambda: web):
+            self.assertEqual(mail.when_keys("Bulut"), ["ben@bulut.example", "https://outlook.office.com/mail", "bulut"])
+            self.assertEqual(mail.when_keys("OKUL"), ["ben@okul.example", "okul"])
+        conf = {"https://outlook.office.com/mail": {"brief": False, "away": False}, "ben@okul.example": {"away": False}}
+        renamed = [{"name": "Is postasi", "url": "https://outlook.office.com/mail/"}]
+        okul2 = dict(OKUL, name="Universite")
+        with mock.patch.object(mail, "_when_conf", lambda: conf), mock.patch.object(away, "webmail", lambda: renamed), \
+                mock.patch.object(mail, "boxes", lambda: [S4, okul2, M365]):
+            self.assertTrue(mail.ask_only("Is postasi"))
+            self.assertFalse(mail.when("Universite", "away"))
+            self.assertTrue(mail.when("Universite", "brief"))
+            self.assertTrue(mail.when("Ornek", "away"))
+
+    def test_bakilacak_kutu_yoksa_model_cagrilmaz(self):
+        with mock.patch.object(mail, "_when_conf", lambda: {"gmail": {"away": False}}), mock.patch.object(away, "webmail", lambda: []):
+            self.assertIsNone(away.prompt([(S4, [], "")]))
+            self.assertIsNotNone(away.prompt([(S4, ["3"], "")]))
 
     def test_yeni_ileti_yoksa_ajan_cagrilmaz(self):
         self.assertNotIn("work-mail-reader", away.prompt([(S4, [], "")]))
