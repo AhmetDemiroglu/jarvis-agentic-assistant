@@ -26,6 +26,29 @@ class Rules(unittest.TestCase):
                   "Bilgisayarı kapatmadan önce maillerime bakar mısın"):
             self.assertFalse(listener.is_sleep(t), t)
 
+    def test_ad_seslenme_konumundaysa_uyandirir(self):
+        for t in ("Jarvis, bugün ne var?", "Hey Jarvis maillerime bak", "Carvis hava nasıl", "Cervis, durum ne?", "Caviz saat kaç",
+                  "Ceviz, bugün ne var?", "Tamam Jarvis, şunu not al", "Peki o zaman Jarvis kota ne kadar",
+                  "Maillerime bakar mısın Jarvis", "Ne izleyeceğim? Jarvis'in.", "Jarvis'in Deniz'e bir hikaye anlatsana.",
+                  "Seri değil mi Jarvis. Jarvis neden uyumuyor?", "Bugün üç toplantı var. Jarvis dur, bir dakika, başka bir şey soracağım."):
+            self.assertTrue(listener.is_named(t), t)
+
+    def test_konusmanin_ortasinda_gecen_ad_uyandirmaz(self):
+        # Televizyon, masal ve ev ici konusma yaziya dokulurken araya ad girebiliyor: seslenme degildir.
+        for t in ("Şimdi size nasıl yapacağınızı göstereceğim. Jarvis, şeyleri yapabiliyorsunuz. Eğer bilmediğiniz bir şey varsa sorun.",
+                  "Keşke senin gibi uyuyabilseydim Jarvis, kafam yastıktayken çok da haksız sayılmam.",
+                  "Bunları da alıyorum. Ben alıyorum şöyle. Evet, Jarvis'in bu tipini çok seviyor.",
+                  "Hoş geldiniz. Bir ağaca tırmandığını düşün. Bir ceviz aldığını düşün.",
+                  "Oyuncak değilse? Bu başka bir şey. Jarvis falan oyun bu. Kartlı bir oyun. Şimdi oynayalım.",
+                  "Yarın ceviz ağaçlarına doğru gideceğiz."):
+            self.assertFalse(listener.is_named(t), t)
+        self.assertTrue(listener.is_named("ortam sesi", peak=0.9))      # uyandirma modeli yine tek basina yeter
+
+    def test_bir_sey_demedim_yanlis_uyanmayi_kapatir(self):
+        for t in ("Bir şey demedim ben.", "Bir şey demedim, uyu sen.", "Hiçbir şey demedim", "Sana demedim.", "Yok, seninle konuşmuyorum"):
+            self.assertTrue(listener.is_sleep(t), t)
+        self.assertFalse(listener.is_sleep("Dün sana bir şey demedim mi bu toplantı hakkında neden hatırlatmadın peki"))
+
     def test_uzun_metin_cumle_ortasinda_kesilmez(self):
         text = "Birinci cümle burada biter. " * 60
         out = listener.cut_sentences(text, 400)

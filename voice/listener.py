@@ -1535,10 +1535,35 @@ def tr_lower(text):
     return text.replace("İ", "i").replace("I", "ı").lower()
 
 
+NOT_NAMES = ("ceviz", "geviş", "gevis")      # ada benzeyen gercek sozcukler: yalniz sozun en basinda seslenme sayilir
+
+
+def addressed(text):
+    """Ad, SESLENME konumunda mi? Sozun basinda ("Jarvis, bugun ne var", "Tamam Jarvis ...") ya da son cumlede
+    seslenme olarak ("... bakar misin Jarvis", "... Jarvis dur bir dakika") geciyorsa evet. Uzun bir konusmanin ortasinda
+    gecen ad seslenme degildir: televizyon, masal ve ev ici konusma yaziya dokulurken araya "Jarvis" girebiliyor
+    (22 Aralik kaydi: 112 uyanmanin 20'si boyleydi, hepsi ortam sesi). Aksanli yazimlar (carvis, cervis, caviz) sayilir."""
+    sents = [x for x in re.split(r"(?<=[.!?…])\s+", text.strip()) if x.strip()]
+    for k, sent in enumerate(sents):
+        for m in NAME_RE.finditer(sent):
+            word = re.sub(r"[^\wçğıöşü]", " ", tr_lower(m.group(0))).split()[-1]
+            before, rest = len(sent[:m.start()].split()), sent[m.end():]
+            if word in NOT_NAMES:
+                if k == 0 and before == 0:
+                    return True          # "Ceviz, bugun ne var": tanimanin Jarvis'i boyle yazdigi oluyor
+                continue
+            if k == 0 and before <= 3:
+                return True
+            tail = re.sub(r"^['’]\w+", "", rest).strip(" ,.!?:…")      # "Jarvis'in." gibi ek, tanima kusurudur
+            if k == len(sents) - 1 and (not tail or (before <= 2 and rest[:1] not in ("'", "’"))):
+                return True
+    return False
+
+
 def is_named(text, peak=0.0):
     low = text.lower()
     extra = [n.strip().lower() for n in str(cfg.get("names", "")).split(",") if n.strip()]
-    return bool(NAME_RE.search(text)) or any(n in low for n in extra) or peak > float(cfg.get("threshold", 0.5))
+    return addressed(text) or any(n in low for n in extra) or peak > float(cfg.get("threshold", 0.5))
 
 
 def strip_name(text):
@@ -1549,7 +1574,9 @@ def strip_name(text):
 
 
 SLEEP_RE = re.compile(r"\b(uyu|uyuyabilirsin|uykuya (gec|dal|don)\w*|git uyu|dinleme(yi)? (birak|kes)\w*|beni dinleme|sessize gec|sessiz ol"
-                      r"|kapan|kapanabilirsin|kapatabilirsin|iyi geceler)\b")
+                      r"|kapan|kapanabilirsin|kapatabilirsin|iyi geceler"
+                      # Yanlis uyanmayi kullanici boyle kapatir ("ne dedin?" / "bir sey demedim"): cevap verilmez, uyunur.
+                      r"|(hic)?bir sey deme(dim|dik)|sana (deme|soyleme)dim|sana degil|seninle konusmu(yorum|yoruz))\b")
 HUSH_RE = re.compile(r"^(tamam )?(sus|sus artik|yeter|yeter artik|tamam yeter|kes|kes artik|dur|tamam dur|kapat)( jarvis)?$")
 
 
@@ -2039,6 +2066,8 @@ def main():
                     vad.reset_states()
                     continue
             log("duyulan: %s" % text)
+            if not awake:      # soguk uyanma: neyin uyandirdigi kayda gecer (yanlis uyanmalari ayiklamak icin)
+                log("uyanma: %s, uyandirma modeli %.2f" % ("ad" if addressed(text) else "model ya da ek ad", peak))
             if QUIET[0]:
                 from jarvis import quiet
                 quiet.chat_add("ben", text)

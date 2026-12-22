@@ -13,7 +13,7 @@
   <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20Silicon-111111">
   <img alt="Claude Code" src="https://img.shields.io/badge/beyin-Claude%20Code-d97757">
   <img alt="Python" src="https://img.shields.io/badge/python-3.9%20stdlib-3776ab">
-  <img alt="Testler" src="https://img.shields.io/badge/guvenlik%20testi-253-2ea44f">
+  <img alt="Testler" src="https://img.shields.io/badge/guvenlik%20testi-256-2ea44f">
   <img alt="Lisans" src="https://img.shields.io/badge/lisans-MIT-blue">
 </p>
 
@@ -78,7 +78,7 @@ Tek komut kaynağı senin etkin mesaj kanalın ve sesindir. Sessiz modda pencere
 - **Güvenlik dosyaları kilitli.** Repo, `~/.jarvis`, `~/.claude` ve LaunchAgent dosyaları hiçbir rolde yazılamaz.
 - **Denetim kaydı.** Her araç çağrısı `~/.jarvis/logs/audit.jsonl` dosyasına yazılır.
 
-Bu kurallar 253 testle sınanır (LLM gerektirmez, yaklaşık 60 saniye):
+Bu kurallar 256 testle sınanır (LLM gerektirmez, yaklaşık 60 saniye):
 
 ```bash
 jarvis test
