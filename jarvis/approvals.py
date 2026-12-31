@@ -111,8 +111,9 @@ def _check(tool_name, tool_input, text, session, role, ttl):
             core.event("approval", "Onay kullanildi: %s" % rec["id"], id=rec["id"])
             return True, "kullanici onayladi (%s)." % rec["id"]
         left = int((rec["expires"] - t) / 60) + 1
-        return False, ("Onay bekleniyor (istek %s, ~%d dk kaldi). Kullanici self-chat'e onay kodunu yazinca "
-                       "AYNI cagriyi aynen tekrarla. Kodu sen yazamazsin." % (rec["id"], left))
+        return False, ("Onay bekleniyor (istek %s, ~%d dk kaldi). Kod kullanicinin telefonunda, %s sohbetinde. Kullanici kodu "
+                       "YALNIZ oraya yazar (ekrandaki yazisma alanindan ya da sesle onay verilmez). Yazinca AYNI cagriyi aynen "
+                       "tekrarla. Kodu sen yazamazsin." % (rec["id"], left, _where()))
     rec = {
         "id": secrets.token_hex(3),
         "code": "%06d" % secrets.randbelow(1000000),
@@ -126,10 +127,21 @@ def _check(tool_name, tool_input, text, session, role, ttl):
            % (rec["id"], rec["text"], ttl // 60, rec["code"]))
     sent, note = notify.send_to_self(msg, kind="approval")
     core.event("approval", "Onay istendi: %s" % text[:200], id=rec["id"], sent=sent)
-    extra = "" if sent else " UYARI: iMessage bildirimi gonderilemedi (%s)." % note
-    return False, ("Bu is kullanicinin onayini gerektiriyor. Istek %s acildi ve tam metni kullaniciya iMessage ile gonderildi.%s "
-                   "kullanici 'onay KOD' yazarsa AYNI cagriyi aynen tekrarla. Kodu sen yazamazsin, baska yol deneme."
-                   % (rec["id"], extra))
+    where = _where()
+    extra = "" if sent else " UYARI: %s bildirimi gonderilemedi (%s)." % (where, note)
+    return False, ("Bu is kullanicinin onayini gerektiriyor. Istek %s acildi, tam metni ve kodu kullanicinin telefonuna %s ile "
+                   "gonderildi.%s Kullaniciya kodu YALNIZ telefonundaki %s sohbetine yazmasini soyle: ekrandaki yazisma alanindan "
+                   "ya da sesle onay verilmez. Kodu yazinca AYNI cagriyi aynen tekrarla. Kodu sen yazamazsin, baska yol deneme."
+                   % (rec["id"], where, extra, where))
+
+
+def _where():
+    """Onay kodunun gittigi ve yazilacagi yerin adi (etkin mesaj kanali)."""
+    try:
+        from . import channel
+        return channel.label()
+    except Exception:  # noqa: BLE001
+        return "mesaj"
 
 
 def cancel(tool_name, tool_input):

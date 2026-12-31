@@ -571,7 +571,9 @@ def typed_by_owner(task, window=600):
     return False
 
 
-SAFE_BASH_RE = re.compile(r"^(?:jarvis|\S*/bin/jarvis)\s+(?!cc\s+show|session\s+report|mail\s+(?:inbox|read|reply|show|list)|meeting\s+(?:show|actions))")
+# Kullanicinin kendi istedigi turda kendi Claude Code oturumuna (cc show) ve kendi toplanti dokumune (meeting show,
+# actions) bakmak leke sayilmaz: uc ayri turda bosuna kod istetti. Mail ve eski tip oturum raporu sayilmaya devam eder.
+SAFE_BASH_RE = re.compile(r"^(?:jarvis|\S*/bin/jarvis)\s+(?!session\s+report|mail\s+(?:inbox|read|reply|show|list))")
 
 
 def _last_typed(window=600):
@@ -596,7 +598,28 @@ def _proc_start(role):
         return 0.0
 
 
-STRONG_RE = re.compile(r"^Agent (mail-reader|work-mail-reader|browser)|^jarvis mail (inbox|read|reply|show|list)\b|^jarvis meeting (show|actions)\b|^chrome |^(search_threads|get_thread|get_message)")
+STRONG_RE = re.compile(r"^Agent (mail-reader|work-mail-reader|browser)|^jarvis mail (inbox|read|reply|show|list)\b|^chrome |^(search_threads|get_thread|get_message)")
+# Jarvis'in KENDI baslattigi oturum duyurusunda oturum metni baglama girer. Kullanici istemedi: o tur leke sayilir.
+ANNOUNCE_MARK = "oturum duyurusu: metin baglama girdi"
+
+
+def _own_attachment(path):
+    """Kullanicinin Telegram botuna KENDI gonderdigi ek mi? Bot yalniz sahibinden mesaj alir (access.json: allowlist, tek
+    kisi, grup yok); bu dogrulanamazsa ek yabanci sayilir. iMessage ekleri muaf degildir: o klasorde herkesin gonderdigi
+    dosyalar durur. Goreli yol ve '..' iceren yol da muaf degildir."""
+    from . import channel
+    try:
+        if not path or not os.path.isabs(path) or ".." in path.split(os.sep):
+            return False
+        box = os.path.realpath(os.path.join(channel.tg_dir(), "inbox"))
+        if not os.path.realpath(path).startswith(box + os.sep):
+            return False
+        owner = channel.tg_owner()
+        acc = core.read_json(os.path.join(channel.tg_dir(), "access.json"), None)
+        return bool(owner and isinstance(acc, dict) and acc.get("dmPolicy") == "allowlist"
+                    and acc.get("allowFrom") == [owner] and not acc.get("groups"))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _audit_since(ts):
@@ -620,7 +643,9 @@ def _audit_since(ts):
 def _tainted(role, since):
     """Bu rol disaridan gelen icerik okudu mu? Okuduysa sonraki is o icerikten etkilenmis olabilir: kod istenir.
     Mail ve web okumasi (yabancilarin yazdigi metin) surecin omru boyunca sayilir: turlar arasinda baglamda kalir.
-    Oturum mesaji, takvim ve altyapi durumu yalniz bu turda sayilir."""
+    Takvim, hafiza dosyasi ve Jarvis'in kendi yaptigi oturum duyurusu yalniz bu turda sayilir.
+    Sayilmayanlar (kullanicinin kendi icerigi): Telegram'dan kendi gonderdigi ek, kendi toplanti dokumu, kendi istegiyle
+    bakilan Claude Code oturumu."""
     import datetime
     # Surecin ne zaman basladigi bilinmiyorsa son bir gun sayilir (guvenli taraf).
     start = _proc_start(role) or core.now() - 86400
@@ -641,6 +666,8 @@ def _tainted(role, since):
         if tool in ("ToolSearch", "TodoWrite") or tool.endswith(("imessage__reply", "telegram__reply", "telegram__react")):
             continue
         if tool == "Bash" and (SAFE_BASH_RE.match(summ) or summ.startswith("__CC_START__")):
+            continue
+        if tool == "Read" and _own_attachment(summ):
             continue
         return True
     return False
@@ -666,8 +693,9 @@ def _noticed_since(t):
 def needs_approval(did, role=""):
     """always: her baslatma kod ister. risky: sormadan is yapabilen modlar ve mevcut oturuma mesaj kod ister.
     smart (varsayilan): istek kullanicidan geldiyse ve arada disaridan icerik okunmadiysa kod istenmez.
-      - iMessage: kullanici son 10 dakikada kendi yazdi ve o mesajdan beri dispatcher mail, web ya da oturum mesaji okumadi.
-      - Ses: kamera son 10 dakikada kullaniciyi yuzunden tanidi ve bu konusma turunda disaridan icerik okunmadi.
+      - Mesaj kanali: kullanici son 10 dakikada kendi yazdi ve o mesajdan beri dispatcher mail ya da web okumadi.
+      - Ses ve yazisma alani: kamera son 10 dakikada kullaniciyi yuzunden tanidi ve bu turda disaridan icerik okunmadi.
+      Kullanicinin kendi eki, kendi toplanti dokumu ve kendi oturumu disaridan icerik sayilmaz (bkz. _tainted).
     Aksi halde (okunan bir icerik isi tetiklemis olabilir, yuz taninmadi, okunamayan durum) kod istenir."""
     rec = load(did)
     if not rec:

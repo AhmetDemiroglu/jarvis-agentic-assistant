@@ -29,7 +29,9 @@ STATE = core.p("state", "meeting.json")
 LIVE = core.p("state", "meeting-live.json")      # kayit surerken iki izde en son ne zaman ses duyuldu (arayuz gostergesi)
 HELPER = os.path.join(core.REPO, "voice", "bin", "meeting")
 STT_URL = "http://127.0.0.1:7734/inference"
-DEFAULTS = {"language": "tr", "summary": True, "keep_audio": True, "remind_minutes": 30, "auto_stop_silence_minutes": 180}
+DEFAULTS = {"language": "tr", "summary": True, "keep_audio": True, "remind_minutes": 30, "auto_stop_silence_minutes": 180,
+            "room_mic_seconds": 30}
+VOICE_LEVEL = 200                 # mikrofon karesinin ortalama genligi bunun ustundeyse konusma sayilir (ham, 16 bit)
 # Konusma tanimanin sessizlikte ve muzikte uydurdugu kaliplar (aksansiz, kucuk harf karsilastirilir).
 JUNK = ("altyaz", "izlediginiz icin", "abone ol", "bir sonraki videoda", "tesekkur ederim izlediginiz")
 NAME_RE = re.compile(r"\b(?:h?ey|hay|hi)?[\s,]*[cçjg][aeâ]r?[vw][iıe][sşz]\b[\s,.!?:]*", re.I)
@@ -120,11 +122,56 @@ def request(on, title="", by=""):
     return st
 
 
+def busy(window=1800):
+    """Guc tusu icin: su an kapatmak bir toplanti kaydini yarim birakir mi? Donus: neden (bos: engel yok).
+    Kayit kapaninca is bitmez: dinleyici bir dakika icinde `meeting _finish` surecini baslatir, o da kalan sesi tanima
+    sunucusuyla doker ve ozeti cikarir. Dinleyici ya da tanima sunucusu bu sirada kapatilirsa dokum yarim kalir.
+    Dinleyici calismiyorsa suren bir kayit yoktur: eski bir durum kaydi kapatmayi engellemez."""
+    st = state()
+    if (st.get("on") or st.get("rec")) and listener_alive():
+        return "kayit"
+    mid = st.get("id")
+    if mid:
+        ended = float(meta(mid).get("ended") or 0)
+        if ended and 0 <= core.now() - ended < window and not os.path.exists(os.path.join(_dir(mid), "transcript.md")):
+            return "dokum"
+    return ""
+
+
 def listener_alive():
     try:
         return time.time() - os.path.getmtime(core.p("state", "voice.json")) < 5
     except OSError:
         return False
+
+
+def recover(log=None, spawn=True):
+    """Dinleyici acilirken: onceki surec kaydi kapatamadan durduysa (takildi, olduruldu) ve kullanici kapatmayi istediyse
+    kayit burada kapatilir, dokum ve ozet baslatilir. 29 Aralik: dinleyici kayitta dondu, kapatma istegi islenmedi,
+    yeniden baslayinca da kayit sahipsiz kaldi ve dokum hic gelmedi. Kapatma istenmediyse dokunulmaz: kayit surdurulur.
+    Donus: kapatilan kaydin kimligi ya da bos."""
+    st = state()
+    mid = st.get("id")
+    if st.get("on") or not st.get("rec") or not mid:
+        return ""
+    st["rec"] = False
+    core.write_json(STATE, st)
+    if not os.path.isdir(_dir(mid)):
+        return ""
+    m = meta(mid)
+    if not m.get("ended"):
+        started = float(m.get("started") or st.get("started") or 0)
+        # Bitis, sesin gercekten yazildigi yerdir: surecin durdugu andan sonrasi toplanti degil.
+        m["ended"] = started + _size(os.path.join(_dir(mid), "mic.pcm")) / float(RATE) if started else core.now()
+        _save_meta(mid, m)
+    if log:
+        log("toplanti: yarim kalan kayit kapatildi (%s), dokum baslatiliyor" % mid)
+    core.event("meeting", "Yarim kalan toplanti kaydi kapatildi: %s" % mid)
+    if spawn:
+        subprocess.Popen([sys.executable, os.path.join(core.REPO, "bin", "jarvis"), "meeting", "_finish", mid],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    return mid
 
 
 def turn_on(title="", by="", wait=8.0):
@@ -150,9 +197,14 @@ def turn_off(by=""):
     st = state()
     if not st.get("on"):
         return "Açık bir toplantı kaydı yok."
+    alive = listener_alive()
     request(False, by=by)
-    return "Toplantı kaydı kapatılıyor (%s). Döküm ve özet hazır olunca mesaj atarım." % _dur(
-        core.now() - float(st.get("started") or st.get("ts") or core.now()))
+    dur = _dur(core.now() - float(st.get("started") or st.get("ts") or core.now()))
+    if not alive:
+        # Dinleyici cevap vermiyor: kendini yeniden baslatir (en gec bir iki dakika) ve kaydi acilista kapatir.
+        return ("Kapatma isteği alındı (%s). Ses dinleyici şu an cevap vermiyor, yeniden başlayınca kaydı kapatacak. "
+                "Döküm ve özet hazır olunca mesaj atarım." % dur)
+    return "Toplantı kaydı kapatılıyor (%s). Döküm ve özet hazır olunca mesaj atarım." % dur
 
 
 def _dur(seconds):
@@ -662,6 +714,8 @@ class Recorder:
         self.last_line, self.reminded, self.worker = 0.0, 0, None
         self.mic_heard, self.sys_heard, self.live_t = 0.0, 0.0, 0.0
         self.stale = False                # kayit acikken Mac uyudu: bosluk doldurulmaz, kayit kapatilir
+        self.dead, self.dead_warned = 0, False     # art arda tam sifir gelen ornek sayisi: mikrofon olu mu
+        self.voice_t, self.begun = 0.0, 0.0        # mikrofonda son konusma duzeyinde ses; bu surecte kaydin basladigi an
         self.lock = threading.Lock()
 
     # --- sistem sesi yardimcisi
@@ -741,6 +795,8 @@ class Recorder:
         self.mic = open(os.path.join(_dir(self.id), "mic.pcm"), "ab")
         self.mic_n = _size(os.path.join(_dir(self.id), "mic.pcm"))
         self.on, self.last_line, self.reminded, self.stale = True, time.time(), 0, False
+        self.dead, self.dead_warned = 0, False
+        self.voice_t, self.begun = 0.0, time.time()
         self._publish()
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
@@ -751,8 +807,9 @@ class Recorder:
         st.update({"id": self.id, "rec": self.on, "sys": self.sys_ok, "started": self.started})
         core.write_json(STATE, st)
 
-    def feed(self, frame):
-        """Dinleyicinin her mikrofon karesi (16 kHz, 16 bit). Kare kaybi olduysa hiza sessizlikle korunur."""
+    def feed(self, frame, raw=False):
+        """Dinleyicinin her mikrofon karesi (16 kHz, 16 bit). Kare kaybi olduysa hiza sessizlikle korunur.
+        raw: kare aygittan islenmeden mi geldi (duz akis). Olu mikrofon yalniz bu yolda aranir."""
         if not self.on:
             return
         want = int((time.time() - self.started) * RATE) - len(frame)
@@ -779,6 +836,23 @@ class Recorder:
         self.mic_n += len(frame)
         if len(frame) and max(int(frame.max()), -int(frame.min())) > 150:      # sessizlik degil: mikrofon izi canli
             self.mic_heard = time.time()
+            # Konusma duzeyi (kare ortalamasi). Tek tuk citirti sayilmaz: 29 Aralik'ta gurultu kesen kulaklik mikrofonu
+            # bes dakika boyunca yalniz seyrek citirti verdi (20 saniyelik ortalama 25'in altinda), konusma 2000 dolayindaydi.
+            part = frame[::4]             # dort ornekte bir: hiz icin yeterli
+            if sum(abs(int(v)) for v in part) > VOICE_LEVEL * len(part):
+                self.voice_t = self.mic_heard
+        # Gercek mikrofon hicbir zaman tam sifir vermez (oda gurultusu vardir). Tam sifir suruyorsa aygit ses vermiyordur
+        # (Bluetooth kulaklik mikrofonu baska cihazda ya da kapali): kayit bos kalir, `tick` kullaniciyi bir kez uyarir.
+        # Yanki gidericiden gecen ses sayilmaz: o yol sessiz odada kendisi tam sifir uretebilir (olculmedi, yanlis alarm olmasin).
+        self.dead = self.dead + len(frame) if raw and len(frame) and int(frame.max()) == 0 and int(frame.min()) == 0 else 0
+
+    def room_quiet(self, seconds=None):
+        """Kayitta ne mikrofondan konusma ne de bilgisayardan ses geliyor mu? Kulaklik mikrofonu odadaki konusmayi almaz:
+        ikisi de bu kadar saniye sustuysa dinleyici bilgisayarin kendi mikrofonuna gecer. 0: kural kapali."""
+        seconds = float(conf().get("room_mic_seconds") or 0) if seconds is None else seconds
+        if not self.on or seconds <= 0 or not self.begun:
+            return False
+        return time.time() - max(self.voice_t, self.sys_heard, self.begun) > seconds
 
     def sys_active(self, seconds=6.0):
         """Son saniyelerde karsi taraf konusuyor muydu? (Hoparlordeki ses mikrofona komut diye girmesin.)"""
@@ -808,6 +882,13 @@ class Recorder:
             return None
         if self.stale:
             return "auto_stop"
+        if self.dead >= RATE * 15 and not self.dead_warned:
+            self.dead_warned = True
+            self.log("toplanti: mikrofon 15 saniyedir hic ses vermiyor, kullanici uyarildi")
+            from . import notify
+            notify.send_to_self("Toplantı kaydında mikrofondan ses gelmiyor\nMikrofon 15 saniyedir hiç ses vermiyor, bu haliyle kayıt "
+                                "boş kalır. Kulaklık mikrofonu kapalı ya da başka bir cihaza bağlı olabilir. Ses girişini "
+                                "bilgisayarın mikrofonuna al ya da kulaklığı yeniden bağla.", kind="meeting", urgent=True)
         if time.time() - self.live_t >= 2:       # arayuz: iki izde de ses geliyor mu
             self.live_t = time.time()
             core.write_json(LIVE, {"ts": self.live_t, "mic": self.mic_heard, "sys": self.sys_heard})

@@ -132,6 +132,36 @@ class Denetim(unittest.TestCase):
         self.assertEqual(n, 2)
         self.assertEqual(sorted(r["who"] for r in meeting.lines("d2")), ["ben", "karsi"])
 
+    def test_mikrofon_hic_ses_vermiyorsa_kullanici_bir_kez_uyarilir(self):
+        # Kulaklik mikrofonu tam sifir verdi, 4 dakikalik kayit bos cikti ve kimse fark etmedi (25 Aralik).
+        os.environ["JARVIS_NOTIFY"] = "file"
+        self.addCleanup(os.environ.pop, "JARVIS_NOTIFY", None)
+        make("d9", quiet(1), [])
+        rec = meeting.Recorder()
+        rec.id, rec.started, rec.on, rec.mic_n = "d9", time.time() - 1, True, meeting.RATE
+        rec.mic = open(os.path.join(meeting.root(), "d9", "mic.pcm"), "ab")
+        rec.last_line = rec._respawn = time.time()
+        out = os.path.join(os.environ["JARVIS_HOME"], "state", "outbox.jsonl")
+        seen = lambda: open(out, encoding="utf-8").read().count("mikrofondan ses gelmiyor") if os.path.exists(out) else 0
+        for _ in range(14):
+            rec.feed(Frame("h", quiet(1)), raw=True)
+        rec.tick()
+        self.assertEqual(seen(), 0, "14 saniye yetmez")
+        rec.feed(Frame("h", tone(0.5)), raw=True)
+        self.assertEqual(rec.dead, 0, "ses gelince sayac sifirlanir")
+        for _ in range(16):
+            rec.feed(Frame("h", quiet(1)), raw=True)
+        rec.tick()
+        rec.tick()
+        self.assertEqual(seen(), 1, "uyari bir kez gider")
+        rec.dead, rec.dead_warned = 0, False
+        for _ in range(16):
+            rec.feed(Frame("h", quiet(1)))
+        rec.tick()
+        self.assertEqual(seen(), 1, "yanki gidericiden gecen sessizlik alarm vermez")
+        rec.worker, rec.on = None, False
+        rec.mic.close()
+
     def test_uykudan_sonra_saatlerce_sessizlik_yazilmaz_kayit_kapanir(self):
         make("d3", quiet(1), [])
         rec = meeting.Recorder()
@@ -391,3 +421,168 @@ class State(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FallbackMic(unittest.TestCase):
+    """Toplanti kaydinda varsayilan mikrofon ses vermezse bilgisayarin kendi mikrofonuna gecilir."""
+
+    def setUp(self):
+        import re
+        repo = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        self.src = open(os.path.join(repo, "voice", "listener.py"), encoding="utf-8").read()
+        a, b = self.src.index("BUILTIN_RE = re.compile"), self.src.index("class Mic:")
+        g = {"re": re}
+        exec(self.src[a:b], g)
+        self.pick = g["builtin_mic"]
+        self.devs = [{"name": "Telefon Mikrofonu", "max_input_channels": 1}, {"name": "Kulaklik X", "max_input_channels": 1},
+                     {"name": "Kulaklik X", "max_input_channels": 0}, {"name": "MacBook Pro Mikrofonu", "max_input_channels": 1},
+                     {"name": "MacBook Pro Hoparlörü", "max_input_channels": 0}, {"name": "Toplanti Sanal Ses", "max_input_channels": 1}]
+
+    def test_bilgisayarin_kendi_mikrofonu_secilir(self):
+        self.assertEqual(self.pick(self.devs, 1), 3)
+        for name in ("MacBook Air Microphone", "Built-in Microphone", "iMac Microphone", "Dahili Mikrofon"):
+            self.assertEqual(self.pick([{"name": "Kulaklik X", "max_input_channels": 1}, {"name": name, "max_input_channels": 1}], 0), 1, name)
+
+    def test_ses_vermeyen_varsayilan_ve_girisi_olmayan_aygit_secilmez(self):
+        self.assertIsNone(self.pick(self.devs, 3), "varsayilan aygit zaten dahili mikrofonsa gecilecek yer yok")
+        self.assertIsNone(self.pick(self.devs[:3], 1), "telefon ve sanal aygit dahili mikrofon sayilmaz")
+        self.assertIsNone(self.pick([{"name": "MacBook Pro Hoparlörü", "max_input_channels": 0}], -1))
+
+    def test_ayardaki_ad_oncelik_alir(self):
+        self.assertEqual(self.pick(self.devs, 1, "sanal ses"), 5)
+        self.assertIsNone(self.pick(self.devs, 1, "olmayan aygit"))
+
+    def test_gecis_yalniz_kayitta_ve_ikinci_sessizlikte(self):
+        s = self.src
+        self.assertIn("try_own = self.recording and self.fallback is None and not self.no_builtin", s)
+        self.assertIn("if try_own and self.zero_runs >= 3:", s, "tek yeniden acmayla duzelen kulaklik kulaklikta kalir")
+        self.assertIn("self.recording and self._in_id() == self.fb_in", s, "kulaklik mod degistirince gecis geri alinmaz")
+        self.assertIn("if self.fallback is not None and not self.recording and idle:", s, "kayit bitince varsayilana doner")
+        self.assertIn("self.zeros, self.zero_runs = 0, 0", s, "ses gelince sayac sifirlanir")
+        self.assertIn("and not phones and self.fallback is None:", s, "dahili mikrofonda yanki giderici denenmez")
+        self.assertLess(s.index("stream.recording = rec.on"), s.index("stream.maintain(idle="))
+
+
+class Stuck(unittest.TestCase):
+    """29 Aralik: dinleyici kayitta dondu. Kayit yazilmadi, kapatma istegi islenmedi, dokum hic gelmedi."""
+
+    def setUp(self):
+        wipe()
+        core.write_json(meeting.STATE, {})
+        repo = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        self.src = open(os.path.join(repo, "voice", "listener.py"), encoding="utf-8").read()
+
+    def _orphan(self, mid, on):
+        make(mid, tone(3), [])
+        m = meeting.meta(mid)
+        m["started"] = time.time() - 600
+        m.pop("ended", None)
+        meeting._save_meta(mid, m)
+        core.write_json(meeting.STATE, {"on": on, "rec": True, "id": mid, "started": m["started"]})
+        return m["started"]
+
+    def test_kapatilmasi_istenmis_yarim_kayit_acilista_kapatilir(self):
+        started = self._orphan("y1", on=False)
+        logs = []
+        self.assertEqual(meeting.recover(logs.append, spawn=False), "y1")
+        self.assertFalse(meeting.state().get("rec"))
+        ended = meeting.meta("y1")["ended"]
+        self.assertAlmostEqual(ended - started, 3.0, delta=0.2, msg="bitis sesin yazildigi yerdir, surecin durdugu an degil")
+        self.assertTrue(any("yarim kalan kayit" in x for x in logs))
+        self.assertEqual(meeting.recover(spawn=False), "", "ikinci cagri ayni kaydi yeniden kapatmaz")
+
+    def test_kapatilmasi_istenmemis_kayda_dokunulmaz(self):
+        self._orphan("y2", on=True)
+        self.assertEqual(meeting.recover(spawn=False), "")
+        self.assertTrue(meeting.state().get("rec"), "kayit surdurulur")
+        self.assertNotIn("ended", meeting.meta("y2"))
+
+    def test_acik_kayit_yokken_bir_sey_yapilmaz(self):
+        core.write_json(meeting.STATE, {"on": False, "rec": False, "id": "yok"})
+        self.assertEqual(meeting.recover(spawn=False), "")
+
+    def test_dinleyici_cevap_vermiyorken_kapatma_dogruyu_soyler(self):
+        core.write_json(meeting.STATE, {"on": True, "rec": True, "id": "y3", "started": time.time() - 60})
+        try:
+            os.unlink(core.p("state", "voice.json"))
+        except OSError:
+            pass
+        msg = meeting.turn_off(by="arayuz")
+        self.assertIn("cevap vermiyor", msg)
+        self.assertFalse(meeting.state().get("on"), "istek yine de kaydedilir")
+
+    def test_donan_dinleyici_kayit_acik_diye_korunmaz(self):
+        from jarvis import health
+        core.write_json(meeting.STATE, {"on": True, "rec": True, "id": "y4", "started": time.time()})
+        path = core.p("state", "voice.json")
+        core.write_json(path, {"state": "idle", "ts": time.time()})
+        self.assertTrue(health._busy(), "dinleyici calisiyorsa kayit kesilmez")
+        old = time.time() - 120
+        os.utime(path, (old, old))
+        self.assertFalse(health._busy(), "dinleyici donduysa yeniden baslatilabilir")
+
+    def test_bekci_karari(self):
+        a, b = self.src.index("STALL_REC, STALL_IDLE"), self.src.index("def watchdog(")
+        g = {}
+        exec(self.src[a:b], g)
+        st = g["stalled"]
+        self.assertFalse(st(1000.0, 0.0, "", True), "dongu hic baslamadiysa karar verilmez")
+        self.assertFalse(st(1000.0, 960.0, "idle", True))
+        self.assertTrue(st(1000.0, 950.0, "idle", True), "kayitta 45 saniye sessizlik takilmadir")
+        self.assertFalse(st(1000.0, 950.0, "idle", False), "bostayken sinir 120 saniye")
+        self.assertTrue(st(1000.0, 870.0, "idle", False))
+        for state in ("thinking", "speaking", "listening"):
+            self.assertFalse(st(1000.0, 500.0, state, False), "uzun model ve ses cagrisi takilma sayilmaz")
+
+    def test_bekci_ve_kurtarma_dongu_baslamadan_kurulur(self):
+        s = self.src
+        self.assertLess(s.index("meeting.recover(log)"), s.index('log("dinliyor (isimle uyanir: Jarvis)")'))
+        self.assertLess(s.index("watchdog(lambda: rec.on)"), s.index('log("dinliyor (isimle uyanir: Jarvis)")'))
+        self.assertIn('_pub["beat"], _pub["state"] = now, state', s, "isaret, dosya yazimi seyreltilse de verilir")
+
+
+class RoomMic(unittest.TestCase):
+    """Yuz yuze toplantida kulaklik mikrofonu odayi almaz: ikisi de susunca bilgisayarin mikrofonuna gecilir."""
+
+    def _rec(self, mid):
+        wipe()
+        make(mid, quiet(1), [])
+        rec = meeting.Recorder()
+        rec.id, rec.started, rec.on, rec.mic_n = mid, time.time() - 1, True, meeting.RATE
+        rec.mic = open(os.path.join(meeting.root(), mid, "mic.pcm"), "ab")
+        self.addCleanup(rec.mic.close)
+        return rec
+
+    def test_iki_iz_de_susunca_oda_sessiz_sayilir(self):
+        rec = self._rec("o1")
+        self.assertFalse(rec.room_quiet(20), "kayit bu surecte baslamadiysa karar verilmez")
+        rec.begun = time.time() - 30
+        self.assertTrue(rec.room_quiet(20))
+        self.assertFalse(rec.room_quiet(0), "0: kural kapali")
+        rec.sys_heard = time.time() - 5
+        self.assertFalse(rec.room_quiet(20), "bilgisayardan ses geliyorsa gorusmedir")
+        rec.sys_heard = 0.0
+        rec.feed(Frame("h", tone(0.1, amp=6000)))
+        self.assertFalse(rec.room_quiet(20), "mikrofonda konusma varsa gecilmez")
+
+    def test_seyrek_citirti_konusma_sayilmaz(self):
+        rec = self._rec("o2")
+        rec.begun = time.time() - 30
+        blip = Frame("h", [0] * 1280)
+        blip[10], blip[11] = 1400, -900           # 29 Aralik'taki gibi: tepe yuksek, ortalama cok dusuk
+        rec.feed(blip)
+        self.assertGreater(rec.mic_heard, 0, "arayuz gostergesi icin iz canli")
+        self.assertEqual(rec.voice_t, 0.0)
+        self.assertTrue(rec.room_quiet(20))
+
+    def test_varsayilan_sure_ayardan_gelir(self):
+        self.assertEqual(meeting.conf()["room_mic_seconds"], 30)
+
+    def test_gecis_kayitta_ve_bir_kez_denenir(self):
+        repo = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        s = open(os.path.join(repo, "voice", "listener.py"), encoding="utf-8").read()
+        self.assertIn('if rec.on and stream.kind == "kulaklik" and stream.fallback is None and not stream.no_builtin and rec.room_quiet():', s)
+        a = s.index("def to_builtin(")
+        body = s[a:s.index("def _probe(", a)]
+        self.assertLess(body.index("found is None"), body.index('self.fallback = "ara"'), "gecilecek mikrofon yoksa akis yeniden acilmaz")
+        self.assertIn('self.to_builtin("varsayilan mikrofon ses vermiyor", "olu")', s, "olu mikrofon kurali ayni yoldan gecer")

@@ -133,6 +133,9 @@ def agent_loaded(label):
 
 def cmd_start(args):
     human_only("start")
+    from . import power
+    if power.is_off():
+        out(power.turn_on(by="komut")[1])
     cfg = core.config()
     for label in LABELS:
         if label == LABELS[2] and not cfg["morning_brief"].get("enabled"):
@@ -173,10 +176,13 @@ def voice_health():
     Olcu: dinleyici her ses karesinde voice.json dosyasini yeniler."""
     if not core.config()["voice"].get("enabled"):
         return "kapali (ayar)"
+    from . import power, quiet
+    if power.is_off():
+        return "kapali (guc tusu)"
     v = core.read_json(core.p("state", "voice.json"), {}) or {}
     age = core.now() - float(v.get("ts", 0) or 0)
     if 0 <= age < 15:
-        return "dinliyor"
+        return "sessiz modda: dinlemiyor, yazisma acik" if quiet.is_on() else "dinliyor"
     h = core.read_json(core.p("state", "voice-health.json"), {}) or {}
     why = ": " + str(h.get("why")) if h.get("why") and core.now() - float(h.get("ts", 0) or 0) < 900 else ""
     since = "hic isaret yok" if not v.get("ts") else ("son isaret %d dk once" % (age // 60) if age >= 120 else "son isaret %d sn once" % age)
@@ -188,7 +194,9 @@ def cmd_status(args):
     wins = tmux("list-windows", "-t", "jarvis", "-F", "#W").stdout.split() if has else []
     run = sessions.running()
     pend = approvals.pending()
-    lines = ["Dispatcher: %s" % ("calisiyor (pid %d)" % dispatcher_pid() if dispatcher_pid() else "kapali"),
+    from . import power
+    lines = ([power.status_text()] if power.is_off() else []) + [
+             "Dispatcher: %s" % ("calisiyor (pid %d)" % dispatcher_pid() if dispatcher_pid() else "kapali"),
              "tmux: %s" % (", ".join(wins) if has else "yok"),
              "Ses: %s" % voice_health(),
              "Alt oturum: %d calisiyor%s" % (len(run), "".join(" [%s %s]" % (r["id"], r["project"]) for r in run)),
@@ -247,6 +255,8 @@ def claude_args(model, tools=LEAN_TOOLS, channel_plugins=False):
 
 def cmd__dispatcher(args):
     core.ensure_dirs()
+    from . import power
+    power.wait_on()      # guc tusu kapaliyken mesaj kanali acilmaz
     os.chdir(core.DISPATCHER_DIR)
     with open(core.p("state", "dispatcher.pid"), "w") as f:
         f.write(str(os.getpid()))
@@ -284,6 +294,8 @@ def cmd__hud(args):
 
 
 def cmd__voice(args):
+    from . import power
+    power.wait_on()      # guc tusu kapaliyken mikrofon, kamera ve tanima sunucusu acilmaz
     py = os.path.join(core.REPO, ".venv", "bin", "python")
     if not core.config()["voice"].get("enabled") or not os.path.exists(py):
         import time
@@ -348,7 +360,11 @@ def _webmail_steps():
 
 
 def cmd_brief(args):
-    from . import away
+    from . import away, power
+    if power.is_off():
+        out("Jarvis kapali: sabah ozeti atlandi.")
+        core.event("brief", "Atlandi: Jarvis kapali")
+        return
     cfg = core.config()
     if not cfg["morning_brief"].get("enabled") and "--force" not in args:
         out("Sabah ozeti config'de kapali.")

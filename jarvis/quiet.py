@@ -1,9 +1,12 @@
-"""Sessiz mod (rahatsiz etme): Jarvis hicbir sekilde ses cikarmaz. Konusma, hazir cumle, efekt, karsilama ve sesli duyuru yok.
+"""Sessiz mod (rahatsiz etme): Jarvis konusmaz ve dinlemez.
 
-Dinlemeye devam eder: sesli komut calisir, cevap ekranda yazi olarak gorunur. Arayuzde yalniz bu modda bir yazisma alani
-acilir (toplantidayken sessizce yazismak icin). Telefona giden mesajlardan yalniz acil olanlar sesli bildirim olur
-(onay kodu, soru soran ya da bekleyen oturum, hatirlatma): digerleri Telegram'da sessiz gelir, iMessage'da mod kapanana
-kadar bekletilir.
+Ses cikmaz: konusma, hazir cumle, efekt, karsilama ve sesli duyuru yok. Dinleme de kapalidir: mikrofondan gelen ses
+atilir, adi soylense de uyanmaz (ortam sesi, evdeki konusma, televizyon uyandiramaz). Onunla yalniz yaziyla konusulur:
+arayuzde bu modda acilan yazisma alani ya da mesaj kanali (Telegram, iMessage). Mod sesle acilabilir, sesle kapatilamaz:
+arayuzdeki tus, yazisma alani ya da mesajla kapanir. Toplanti kaydi bu moddan etkilenmez.
+
+Telefona giden mesajlardan yalniz acil olanlar sesli bildirim olur (onay kodu, soru soran ya da bekleyen oturum,
+hatirlatma): digerleri Telegram'da sessiz gelir, iMessage'da mod kapanana kadar bekletilir.
 """
 import os
 import re
@@ -50,11 +53,11 @@ def set_on(on, by=""):
     core.write_json(STATE, {"on": bool(on), "ts": core.now(), "by": by})
     if on and not was:
         core.event("quiet", "Sessiz mod acildi")
-        return "Sessiz mod açık: ses çıkarmıyorum. Yazışma alanı ekranda, acil olmayan mesajlar sessiz gelir."
+        return "Sessiz mod açık: konuşmuyorum, dinlemiyorum. Bana ekrandaki yazışma alanından ya da mesajla yaz. Acil olmayan mesajlar sessiz gelir."
     if not on and was:
         n = release_held()
         core.event("quiet", "Sessiz mod kapandi")
-        return "Sessiz mod kapandı." + (" Bekleyen %d mesaj şimdi geliyor." % n if n else "")
+        return "Sessiz mod kapandı: yeniden dinliyorum." + (" Bekleyen %d mesaj şimdi geliyor." % n if n else "")
     return "Sessiz mod zaten %s." % ("açık" if on else "kapalı")
 
 

@@ -82,6 +82,9 @@ def send_files(paths, caption=""):
 
 def drain_queue():
     """Gonderici: kuyruktaki bildirimleri sirayla yollar. HUD sureci 2 saniyede bir cagirir."""
+    from . import power
+    if power.is_off():       # Jarvis kapali: bildirim silinmez, kuyrukta bekler ve acilinca gider
+        return 0
     path = core.p("state", QUEUE)
     try:
         if not os.path.getsize(path):

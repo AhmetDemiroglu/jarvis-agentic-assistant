@@ -108,6 +108,9 @@ def checks():
 
 
 def text():
+    from . import power
+    if power.is_off():
+        return "Sağlık: Jarvis kapalı, kontrol yapılmadı. " + power.status_text()
     rows = checks()
     bad = [r for r in rows if not r[2]]
     head = "Sağlık: %d kontrol, %s" % (len(rows), ("%d sorun" % len(bad)) if bad else "hepsi yolunda")
@@ -120,7 +123,10 @@ def _busy():
     """Dinleyiciyi su an yeniden baslatmak kullaniciyi keser mi? (toplanti kaydi, suren konusma)"""
     try:
         from . import meeting
-        if meeting.is_on():
+        # Kayit suruyor ve dinleyici calisiyorsa dokunulmaz. Dinleyici donduysa kayit zaten yazilmiyordur: yeniden
+        # baslatmak kaydi kurtarir (29 Aralik: donan dinleyici kayit acik diye 10 dakika yeniden baslatilmadi).
+        age = _age(core.p("state", "voice.json"))
+        if meeting.is_on() and age is not None and age < 20:
             return True
     except Exception:  # noqa: BLE001
         pass
@@ -183,10 +189,22 @@ BARGE = {"sistem": "sesle (macOS yankı gidericisi)", "yazilim": "sesle (kulakl�
 AGAIN = 6 * 3600        # ayni parca icin ikinci uyari en erken bu kadar saniye sonra: gidip gelen ariza mesaj yagdirmaz
 
 
+def _incident(key, fails, tried):
+    """Kendi onaramadigi ariza: teshis oturumu icin kayit birakir (selfcare). Kayit yazilamazsa uyari yine gider."""
+    try:
+        from . import selfcare
+        selfcare.note(key, kontrol_sayisi=int(fails), onarim_denendi=bool(tried))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def tick(repair=None):
     """Arka plan dongusu cagirir. Sorun iki kontrolde surerse once kendisi onarmayi dener (varsa). Onarim tutarsa
     kullaniciya yazilmaz, yalniz olay kaydina gecer. Tutmazsa ne denedigini soyleyerek bir kez bildirir, duzelince
     hangi uyarinin kapandigini soyler. Her sey yolundayken mesaj gelmez."""
+    from . import power
+    if power.is_off():       # kapaliyken parcalar bilerek durur: ariza sayilmaz, onarilmaz
+        return
     repair = REPAIR if repair is None else repair
     st = core.read_json(STATE, {}) or {}
     fails, told, tried = st.get("fails") or {}, st.get("told") or {}, st.get("tried") or {}
@@ -228,11 +246,13 @@ def tick(repair=None):
                 continue
             last[key] = core.now()
             new.append("- **%s:** %s%s" % (name, fix, (" Denedim: %s, düzelmedi." % tried[key]) if key in tried else ""))
+            _incident(key, n, tried.get(key))
         elif key in hushed and core.now() - float(last.get(key, 0)) >= AGAIN:
             # Susturulan sorun hala suruyor ve susma suresi doldu: artik gidip gelen bir ariza degil, kalici. Bildirilir.
             hushed.remove(key)
             last[key] = core.now()
             new.append("- **%s:** %s%s" % (name, fix, (" Denedim: %s, düzelmedi." % tried[key]) if key in tried else ""))
+            _incident(key, n, tried.get(key))
     live = {r[0] for r in rows}
     for d_ in (fails, told, tried):        # artik kontrol edilmeyen parcalarin eski kaydi kalmasin
         for k in [k for k in d_ if k not in live]:

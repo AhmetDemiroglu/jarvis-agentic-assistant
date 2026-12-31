@@ -148,11 +148,13 @@ VOICE_PROMPT = (
     "cevirirsin: amac, ilgili yer ya da dosya, kisitlar, bitti sayilma olcutu, bitince ne raporlayacagi. Kullanicinin soylemedigi "
     "bir hedef ya da yetki ekleme, emin olmadigin ayrintiyi uydurma. Tek tirnak, dolar isareti ve satir sonu kullanma. "
     "Baslattiktan sonra takip et: kullanici sorarsa cc show ile durumu oku ve ozetle, oturum soru sorduysa kullaniciya aktar.\n"
-    "- kullaniciya yazili mesaj gondermek icin: jarvis notify '<metin>' (telefonuna iMessage olarak gider). reply araci yok.\n"
+    "- kullaniciya yazili mesaj gondermek icin: jarvis notify '<metin>' (telefonundaki mesaj kanalina gider). reply araci yok.\n"
     "- Oturum isinde: taslagi hazirla, gorevi bir cumleyle ozetle, sonra start calistir. "
     "Baslatma ve riskli isler kullanicinin telefonuna giden onay koduyla acilir: "
-    "'Onay kodunu telefonuna gonderdim, yazinca devam ederim' de. Kodu sesli okuma, kodu sen yazma. Kullanici onayladigini "
-    "soyleyince ayni komutu aynen tekrarla.\n"
+    "'Onay kodunu telefonuna gonderdim, kodu oradaki sohbete yazinca devam ederim' de. Kod YALNIZ telefondaki mesaj "
+    "sohbetinde gecerlidir: sesle ya da ekrandaki yazisma alanindan onay verilmez, 'buraya yaz' deme. Kanalin adini arac "
+    "cevabi soyler, kendin tahmin etme. Kodu sesli okuma, kodu sen yazma. Kullanici onayladigini soyleyince ayni komutu "
+    "aynen tekrarla.\n"
     "- Bir arac reddedilirse nedenini tek cumleyle soyle ve isi yapabilecek yolu oner (cogu zaman Claude Code oturumu). "
     "'Yapamam' deyip birakma.\n"
     "- Uzun surecek ise baslamadan once tek kisa cumleyle ne yapacagini soyle.\n"
@@ -163,7 +165,7 @@ VOICE_PROMPT = (
 
 cfg = {}
 _cfg_mtime = [0.0]
-_pub = {"t": 0.0, "heard": "", "reply": ""}
+_pub = {"t": 0.0, "heard": "", "reply": "", "beat": 0.0, "state": ""}
 _first_audio = [0.0]   # son cevabin ilk sesinin calmaya basladigi an (gecikme olcumu)
 
 
@@ -186,6 +188,7 @@ def load_cfg():
 
 def publish(state, level=0.0, force=False, **extra):
     now = time.time()
+    _pub["beat"], _pub["state"] = now, state      # ana dongu yasiyor: bekci buna bakar (yazma seyreltilse de)
     if not force and now - _pub["t"] < 0.07:
         return
     _pub["t"] = now
@@ -1210,6 +1213,61 @@ def speak(text, cache=False):
 
 # ----------------------------------------------------------------- ana dongu
 
+STALL_REC, STALL_IDLE = 45.0, 120.0      # ana dongu bu kadar saniye isaret vermezse takilmis sayilir
+
+
+def stalled(now, beat, state, recording):
+    """Ana dongu takildi mi? Kayitta ve bostayken dongu saniyede 12 kare okur, her karede isaret verir. Dusunurken ve
+    konusurken uzun cagrilar olagandir (kendi zaman asimlari var): o durumlarda karar verilmez."""
+    if not beat:
+        return False
+    if recording:
+        return now - beat > STALL_REC
+    return state == "idle" and now - beat > STALL_IDLE
+
+
+def watchdog(recording):
+    """Takilan ana donguyu yakalar: nerede durdugunu kayda yazar ve sureci kapatir, gozetmen 15 saniyede yenisini acar.
+    29 Aralik: cikis aygiti degistigi saniyede dongu dondu (hangi cagrida oldugu bilinmiyor). Toplanti kaydi 10 dakika yazilmadi, kapatma istegi de
+    islenmedi. Yeni surec acik kaydi surdurur, kapatilmasi istenmis kaydi kapatir."""
+    def loop():
+        last = time.time()
+        while True:
+            time.sleep(5)
+            now = time.time()
+            if now - last > 15:
+                # Bekci de durmustu: Mac uyudu ya da surec donduruldu. Ana dongu takilmadi, saat atladi. Isaret yenilenir,
+                # dongu gercekten takildiysa sinir kadar sonra yine yakalanir.
+                _pub["beat"] = now
+            last = now
+            try:
+                on = bool(recording())
+            except Exception:  # noqa: BLE001
+                on = False
+            if not stalled(time.time(), _pub["beat"], _pub["state"], on):
+                continue
+            log("ana dongu %d saniyedir cevap vermiyor%s: surec yeniden basliyor" % (
+                time.time() - _pub["beat"], " (toplanti kaydi acik, yeni surec surdurur)" if on else ""))
+            dump = ""
+            try:
+                import faulthandler
+                with tempfile.TemporaryFile("w+") as f:      # nerede takildi: kanit
+                    faulthandler.dump_traceback(file=f, all_threads=True)
+                    f.seek(0)
+                    dump = f.read()
+                with open(LOG, "a") as f:
+                    f.write(dump)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                from jarvis import selfcare      # ariza kaydi: arka plan dongusu teshis oturumu acar
+                selfcare.note("stall", saniye=int(time.time() - _pub["beat"]), kayit_acik=on, durum=_pub["state"],
+                              stack=selfcare.stack_frames(dump))
+            except Exception:  # noqa: BLE001
+                pass
+            os._exit(75)
+    threading.Thread(target=loop, daemon=True).start()
+
 def read16(stream):
     if isinstance(stream, (FileStream, Duplex, Mic)):
         return stream.read16()
@@ -1449,9 +1507,12 @@ def chat_tick(brain):
                     continue
                 with BRAIN_LOCK:
                     note = eye_note()
+                    from jarvis import channel
+                    chan = channel.label()
                     core.write_json(core.p("state", "voice-turn.json"), {"ts": core.now()})
                     reply = brain.ask(note + "[Yazili mesaj: kullanici arayuzdeki sessiz yazisma alanindan yazdi. Cevabin ekranda "
-                                      "yazi olarak gorunecek, sesli okunmayacak. Kisa yaz.] " + text) or "Bunu yapamadım."
+                                      "yazi olarak gorunecek, sesli okunmayacak. Kisa yaz. Bir is onay kodu isterse kod bu alana yazilamaz: "
+                                      "kullaniciya kodu telefonundaki %s sohbetine yazmasini soyle.] " % chan + text) or "Bunu yapamadım."
                 quiet.chat_add("jarvis", reply.replace("[SUS]", "").strip() or "Tamam.")
         except Exception as e:  # noqa: BLE001
             log("yazili mesaj hatasi: %s" % type(e).__name__)
@@ -1622,6 +1683,43 @@ HEALTH = core.p("state", "voice-health.json")
 MIC_WAIT = 25      # mikrofon bu kadar saniyede acilmadiysa asili sayilir ve kayda gecer
 
 
+class StreamSilent(Exception):
+    """Duz mikrofon akisi acik gorunuyor ama veri vermiyor."""
+
+
+def read_frames(stream, n, limit, clock=time.monotonic, sleep=time.sleep):
+    """`n` kareyi okur, `limit` saniyede tamamlanmazsa StreamSilent atar. `stream.read(n)` veri gelmezse suresiz bekler
+    (30 Aralik: kulaklik akisi acildiktan 1-2 saniye sonra sustu, ana dongu 120 saniye asili kaldi). Bu yuzden yalniz hazir
+    olan kadari istenir. Sure monotonic saatle olculur: Mac uykusu veri kesintisi sayilmaz."""
+    end, parts, left = clock() + limit, [], n
+    while True:
+        k = min(left, stream.read_available)
+        if k > 0:
+            parts.append(stream.read(k)[0])
+            left -= k
+            if not left:
+                return parts[0] if len(parts) == 1 else np.concatenate(parts)
+        if clock() >= end:
+            raise StreamSilent()
+        sleep(0.005)
+
+
+BUILTIN_RE = re.compile(r"macbook|imac|built-?in|dahili|mac (?:mini|studio|pro) (?:mikrofon|microphone)", re.I)
+
+
+def builtin_mic(devices, default_in, want=""):
+    """Bilgisayarin kendi mikrofonunun aygit sirasi; yoksa None. `devices`: sounddevice aygit listesi, `default_in`: varsayilan
+    giris (ses vermeyen aygit, secilmez), `want`: ayardaki ad parcasi (`fallback_mic`), bossa ada gore taninir."""
+    want = (want or "").strip().lower()
+    for i, d in enumerate(devices):
+        name = str(d.get("name") or "")
+        if i == default_in or int(d.get("max_input_channels") or 0) < 1:
+            continue
+        if (want and want in name.lower()) or (not want and BUILTIN_RE.search(name)):
+            return i
+    return None
+
+
 class Mic:
     """Mikrofon. Iki yolu vardir: yanki gidericili yardimci (soz kesme calisir) ve duz akis (yedek).
     Surec kapanmadan yeniden acilir: ses aygiti degisince (kulaklik, hoparlor, harici mikrofon) hemen duz yola gecer,
@@ -1630,11 +1728,19 @@ class Mic:
     kendiliginden calisiyor. Bu yuzden gecis korlemesine denenmez: once yoklanir, yoklama artan araliklarla yinelenir."""
     read_available = 0
     BACKOFF = (4, 15, 45, 120, 300, 600)       # yoklama araliklari (sn); sonuncusu surekli yinelenir
+    READ_WAIT = 3.0        # duz akis bu kadar saniyede bir kare (80 ms) vermezse durmus sayilir
 
     def __init__(self):
         self.b, self.changed, self.watcher, self.dev, self.kind = None, 0.0, None, "", ""
         self.probe_at, self.tries, self.probing, self.ready = 0.0, 0, False, False
         self.zeros, self.zero_wait = 0, 0.0
+        self.dead, self.dead_at, self.dead_wait = 0, 0.0, 0.0      # veri vermeyen akis: deneme sayisi, son deneme, sonraki en erken
+        # Toplanti kaydinda varsayilan mikrofon (Bluetooth kulaklik) tam sifir verirse bilgisayarin kendi mikrofonuna gecilir.
+        # 25 Aralik: kulaklik mikrofonu 14 dakika hic ses vermedi, 4 dakikalik kayit bos cikti. Kayit disinda davranis ayni kalir.
+        self.recording, self.fallback, self.zero_runs = False, None, 0
+        self.switched, self.no_builtin = False, False     # gecis bildirimi bekliyor mu; bu kayitta dahili mikrofon bulunamadi mi
+        self.fb_in, self.told, self.was_rec = "", False, False     # gecis anindaki varsayilan giris; bu kayitta bildirildi mi
+        self.switch_why = ""
         self._watch()
         t = time.time()
         while not self.dev and time.time() - t < 1.5:      # aygit turu bilinsin: kulaklikta yanki giderici denenmez
@@ -1684,7 +1790,7 @@ class Mic:
         # Kulaklikta hoparlor sesi mikrofona ulasmaz: macOS yanki gidericisine gerek yok, soz kesme yazilimla yapilir.
         # (21 Aralik: Bluetooth kulaklikta yanki giderici "calisiyor" gorundu ama soz kesme hic tetiklenmedi.)
         phones = self.kind == "kulaklik"
-        if duplex and cfg.get("duplex") and os.path.exists(DUPLEX_BIN) and not phones:
+        if duplex and cfg.get("duplex") and os.path.exists(DUPLEX_BIN) and not phones and self.fallback is None:
             d = None
             try:
                 d = Duplex()
@@ -1707,8 +1813,20 @@ class Mic:
             sd._initialize()
         except Exception:  # noqa: BLE001
             pass
-        s = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="float32", blocksize=CHUNK * DECIM)
-        s.start()
+        if self.fallback is not None:      # her acilista ada gore yeniden bulunur: aygit sirasi degismis olabilir
+            try:
+                self.fallback = builtin_mic(sd.query_devices(), sd.default.device[0], str(cfg.get("fallback_mic") or ""))
+            except Exception:  # noqa: BLE001
+                self.fallback = None
+        try:
+            s = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="float32", blocksize=CHUNK * DECIM, device=self.fallback)
+            s.start()
+        except Exception:  # noqa: BLE001
+            if self.fallback is None:
+                raise
+            self.fallback = None        # dahili mikrofon acilamadi: varsayilan aygitla eskisi gibi devam
+            s = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="float32", blocksize=CHUNK * DECIM)
+            s.start()
         self.b = s
         _barge["vad"] = _barge["vad"] or VAD()
         if ECHO is not None:
@@ -1717,12 +1835,19 @@ class Mic:
         # kesilemez, kisayol kalir: bu bir ariza degil, bilinen sinirdir (saglik kontrolu uyari yazmaz).
         core.write_json(HEALTH, {"ok": True, "ts": core.now(), "duplex": False,
                                  "barge": "yazilim" if phones and cfg.get("barge_soft", True) else "kisayol"})
-        if phones:
+        if self.fallback is not None:
+            self.probe_at = 0.0
+            log("mikrofon acik (%s): bilgisayarin kendi mikrofonu (toplanti kaydi icin)" % why)
+        elif phones:
             self.probe_at = 0.0
             log("mikrofon acik (%s): kulaklik, soz kesme yazilimla" % why)
         elif cfg.get("duplex"):
             self._plan(reset=not duplex)
             log("mikrofon acik (%s): duz ses yolu, yanki giderici %d sn sonra yoklanacak" % (why, int(self.probe_at - time.time())))
+
+    def _in_id(self):
+        """Izleyicinin bildirdigi varsayilan giris aygitinin kimligi ("dev <giris> <cikis> ...")."""
+        return (self.dev.split() + ["", ""])[1]
 
     def reopen(self, why, duplex=False):
         try:
@@ -1730,6 +1855,28 @@ class Mic:
         except Exception as e:  # noqa: BLE001
             log("mikrofon yeniden acilamadi (%s): surec yeniden baslayacak" % (str(e).strip().splitlines()[0][:120] or type(e).__name__))
             raise SystemExit(1)
+
+    def to_builtin(self, why, kind):
+        """Toplanti kaydi icin bilgisayarin kendi mikrofonuna gecer. kind: "olu" (varsayilan mikrofon tam sifir veriyor) ya da
+        "oda" (kulaklik mikrofonunda konusma yok, bilgisayardan da ses yok). Donus: gecildi mi."""
+        if kind == "oda":
+            # Gecilecek mikrofon yoksa (varsayilan giris zaten bilgisayarin mikrofonu) akis bosuna yeniden acilmaz.
+            try:
+                found = builtin_mic(sd.query_devices(), sd.default.device[0], str(cfg.get("fallback_mic") or ""))
+            except Exception:  # noqa: BLE001
+                found = None
+            if found is None:
+                self.no_builtin = True
+                return False
+        self.fallback = "ara"
+        self.reopen(why)
+        if self.fallback is not None:
+            self.fb_in, self.switch_why = self._in_id(), kind
+            self.switched, self.told = not self.told, True
+            return True
+        self.no_builtin = True
+        log("bilgisayarin kendi mikrofonu bulunamadi: varsayilan aygitla devam")
+        return False
 
     def _probe(self):
         """Ayri bir yardimciyla yoklar: duz akis acik kalir, Jarvis bu sirada duymaya devam eder."""
@@ -1753,7 +1900,23 @@ class Mic:
         konusmuyorken yanki gidericiye doner."""
         if self.changed and time.time() - self.changed > 1.0 and idle:
             self.changed = 0.0
+            if self.fallback is not None and self.recording and self._in_id() == self.fb_in:
+                # Ayni kulaklik yalniz mod degistirdi (dahili mikrofona gecince giris akisi kapandi, hizi degisti): varsayilan
+                # giris ayni aygit. Geri donulurse olu mikrofona donulur ve gecis kayit boyunca yinelenir.
+                return
+            self.fallback, self.zero_runs = None, 0       # yeni aygit: once o denenir
             self.reopen("ses aygiti degisti")
+            return
+        if self.recording and not self.was_rec:
+            # Kayit basladi: bekleyen 15 saniyelik ara kisaltilir, yoksa gecis olu mikrofon uyarisindan (15 sn) sonraya kalir.
+            self.zero_wait = min(self.zero_wait, time.time() + 4)
+        self.was_rec = self.recording
+        if not self.recording:
+            self.no_builtin, self.told = False, False
+        if self.fallback is not None and not self.recording and idle:
+            # Kayit bitti: varsayilan mikrofona donulur. Hala ses vermiyorsa eski davranis surer (15 saniyede bir dener).
+            self.fallback, self.zero_runs = None, 0
+            self.reopen("toplanti kaydi bitti", duplex=True)
             return
         if DUX is not None or not cfg.get("duplex") or not os.path.exists(DUPLEX_BIN) or self.kind == "kulaklik":
             return
@@ -1762,23 +1925,50 @@ class Mic:
         elif not self.ready and not self.probing and self.probe_at and time.time() >= self.probe_at:
             self._probe()
 
+    def _silent(self):
+        """Akis hic veri vermiyor: yeniden acilir. Ilk deneme hemen, sonrakiler 4 ve 15 saniye arayla. Kayitta aralik hep
+        4 saniyedir ve ucuncu denemede bilgisayarin kendi mikrofonuna gecilir (tam sifir veren mikrofonla ayni kural)."""
+        self.raw = np.zeros(CHUNK, dtype=np.int16)       # kayda onceki kare ikinci kez yazilmasin
+        now = time.monotonic()
+        if now < self.dead_wait:
+            return
+        self.dead = self.dead + 1 if now - self.dead_at < 60 else 1
+        self.dead_at = now
+        self.zeros, self.zero_runs = 0, max(self.zero_runs + 1, self.dead)
+        try_own = self.recording and self.fallback is None and not self.no_builtin
+        self.dead_wait = now + (4 if try_own or self.dead == 1 else 15)
+        if try_own and self.zero_runs >= 3:
+            log("mikrofon akisi veri vermiyor: toplanti kaydi icin bilgisayarin kendi mikrofonu deneniyor")
+            self.to_builtin("varsayilan mikrofon veri vermiyor", "olu")
+            return
+        log("mikrofon akisi veri vermiyor: yeniden aciliyor")
+        self.reopen("mikrofon veri vermedi", duplex=True)
+
     def read16(self):
         try:
             if isinstance(self.b, Duplex):
                 return self.b.read16()
-            data, _ = self.b.read(CHUNK * DECIM)
+            data = read_frames(self.b, CHUNK * DECIM, self.READ_WAIT)
             raw = data[:, 0].reshape(-1, DECIM).mean(axis=1)
             # Gercek mikrofon hicbir zaman tam sifir vermez (oda gurultusu vardir). Akis 3 saniye tam sifir veriyorsa
             # kopmustur (aygit mod degistirdi): yeniden acilir. Yine sifirsa 15 saniyede bir yeniden denenir.
             if not raw.any():
                 self.zeros += 1
                 if self.zeros >= 38 and time.time() >= self.zero_wait:
-                    self.zeros, self.zero_wait = 0, time.time() + 15
+                    self.zero_runs += 1
+                    # Kayitta denemeler 4 saniye arayla: iki yeniden acma da tutmadiysa (3, 7, 11. saniye) dahili mikrofona gecilir.
+                    # Tek yeniden acmayla duzelen durum (23 Aralik 14:46, kulaklikli gorusme) kulaklikta kalir.
+                    try_own = self.recording and self.fallback is None and not self.no_builtin
+                    self.zeros, self.zero_wait = 0, time.time() + (4 if try_own else 15)
+                    if try_own and self.zero_runs >= 3:
+                        log("mikrofon hala ses vermiyor: toplanti kaydi icin bilgisayarin kendi mikrofonu deneniyor")
+                        self.to_builtin("varsayilan mikrofon ses vermiyor", "olu")
+                        return np.zeros(CHUNK, dtype=np.int16)
                     log("mikrofon akisi sessizlige dustu: yeniden aciliyor")
                     self.reopen("mikrofon sessizlige dustu", duplex=True)
                     return np.zeros(CHUNK, dtype=np.int16)
             else:
-                self.zeros = 0
+                self.zeros, self.zero_runs = 0, 0
             # Toplanti kaydi kazancsiz ham sesi alir. Olcum (21 Aralik, Bluetooth kulaklik): 4 kat kazanc sesi tam olcekte
             # kirpiyordu (tepe 32768, dilimlerin cogu 20.000 ustu) ve dokum bozuluyordu.
             self.raw = (np.clip(raw, -1.0, 1.0) * 32767).astype(np.int16)
@@ -1790,6 +1980,8 @@ class Mic:
         except DuplexDown as e:
             core.write_json(DUPLEX_FAIL, {"ts": core.now(), "why": str(e)[:160]})
             self.reopen("yanki giderici durdu: %s" % e)
+        except StreamSilent:
+            self._silent()
         except SystemExit:
             raise
         except Exception as e:  # noqa: BLE001
@@ -1880,10 +2072,14 @@ def main():
     spec, spec_id, spec_n, t_speech, was_awake = {"busy": False, "res": None}, 0, 0, 0.0, False
     barged_at = 0.0      # kullanici Jarvis'in sozunu sesle kestiyse o an: ardindan gelen soz Jarvis'e soylenmistir
     seg_awake = False    # soz, sohbet penceresi acikken basladi: pencere soz surerken kapansa da dinlenir
+    deaf = False         # sessiz mod: mikrofondan gelen ses hicbir yere gitmez
     fx = (lambda *a, **k: None) if test_wav else sfx.play
     duplex_on, last_prov = bool(cfg.get("duplex")), ""
     from jarvis import meeting
     rec = meeting.Recorder(log)
+    if not test_wav:
+        meeting.recover(log)        # onceki surec kaydi kapatamadan durduysa: kapat, dokumu baslat
+        watchdog(lambda: rec.on)
     log("dinliyor (isimle uyanir: Jarvis)")
     with source as stream:
         while True:
@@ -1902,6 +2098,23 @@ def main():
                     brain.stop()
                     raise SystemExit(0)
                 if isinstance(stream, Mic):
+                    stream.recording = rec.on
+                    if rec.on and stream.kind == "kulaklik" and stream.fallback is None and not stream.no_builtin and rec.room_quiet():
+                        # Yuz yuze toplanti: kulaklik mikrofonu odadaki konusmayi almaz. Gorusmede karsi taraf konusurken
+                        # bilgisayardan ses gelir, kural calismaz. Yanlis geciste kayip yok: kullanicinin sesi yine alinir.
+                        log("toplanti: mikrofonda konusma yok, bilgisayardan ses yok: odayi almak icin bilgisayarin kendi mikrofonu deneniyor")
+                        stream.to_builtin("kulaklik mikrofonunda konusma yok", "oda")
+                    if stream.switched:
+                        stream.switched = False
+                        from jarvis import notify
+                        if stream.switch_why == "oda":
+                            notify.send_to_self("Toplantı kaydı bilgisayarın mikrofonuna geçti\nKulaklık mikrofonundan konuşma gelmiyordu, "
+                                                "bilgisayardan da ses yoktu. Odadaki konuşmayı alabilmek için kayıt bilgisayarın "
+                                                "kendi mikrofonuyla sürüyor.", kind="meeting")
+                        else:
+                            notify.send_to_self("Toplantı kaydı bilgisayarın mikrofonuna geçti\nVarsayılan mikrofon ses vermiyordu. Kayıt "
+                                                "bilgisayarın kendi mikrofonuyla sürüyor, geçişten önceki 10-15 saniye boş kaldı.",
+                                                kind="meeting")
                     stream.maintain(idle=not seg and now > awake_until and not _chat["busy"])
                 if not test_wav:
                     from jarvis import quiet
@@ -1956,9 +2169,36 @@ def main():
                 # Toplanti modu: mikrofon yalniz kayda gider. Cevap, efekt, duyuru ve model cagrisi yok.
                 # Kapatma sozunu ("Jarvis toplanti bitti") dokum is parcacigi yakalar.
                 raw = getattr(stream, "raw", None)
-                rec.feed(raw if raw is not None and isinstance(getattr(stream, "b", None), sd.InputStream) else frame)
+                direct = raw is not None and isinstance(getattr(stream, "b", None), sd.InputStream)
+                rec.feed(raw if direct else frame, raw=direct)
                 publish("idle", 0.0)
                 continue
+            if QUIET[0]:
+                # Sessiz mod: Jarvis konusmaz ve dinlemez. Ses kareleri okunur ama atilir: konusma aranmaz, ad aranmaz,
+                # yaziya dokulmez, modele gitmez. Adi soylense de uyanmaz. Onunla yalniz yaziyla konusulur (arayuzdeki
+                # yazisma alani ya da mesaj kanali). Mikrofon acik kalir: kapatip acmak aygit gecislerinde riskli, toplanti
+                # kaydi da ayni akisi kullanir. Durum dosyasi yenilenmeye devam eder, yoksa saglik kontrolu dinleyiciyi
+                # takilmis sayip yeniden baslatir.
+                if not deaf:
+                    # Yarim kalmis soz atilir. Kalirsa mikrofon bakimi ve beyin bakimi "soz suruyor" sanip mod boyunca durur.
+                    deaf = True
+                    seg, pre, speech_n, silence_n, wake_peak, awake_until, was_awake = [], [], 0, 0, 0.0, 0.0, False
+                    seg_awake, barged_at = False, 0.0
+                    spec_id, spec_n, spec["res"] = spec_id + 1, 0, None
+                    log("sessiz mod: dinleme kapali, yalniz yazi")
+                    publish("idle", 0.0, force=True, heard="", reply="")
+                publish("idle", 0.0)
+                continue
+            if deaf:
+                # Sessiz mod kapandi: yarim kalmis hicbir ses, acik pencere ya da model durumu dinlemeye tasinmaz
+                # (mod acilmadan once baslamis soz, sessiz moddayken kapanan toplanti kaydindan kalan parca).
+                deaf = False
+                seg, pre, speech_n, silence_n, wake_peak, awake_until, was_awake = [], [], 0, 0, 0.0, 0.0, False
+                seg_awake, barged_at = False, 0.0
+                spec_id, spec_n, spec["res"] = spec_id + 1, 0, None
+                wake.reset()
+                vad.reset_states()
+                log("sessiz mod kapandi: dinliyor")
             is_speech = vad.predict(frame, frame_size=640) > float(cfg.get("vad_threshold", 0.4))
             wake_score = max(wake.predict(frame).values())
             # Pencere, soz bittiginde degil basladiginda acik olmali: 9. saniyede baslayan 5 saniyelik cevap, pencere
@@ -2107,7 +2347,8 @@ def main():
                              % ((" (oturum kimligi %s)" % OFFER["ref"]) if OFFER["ref"] else "", OFFER["ref"] or "<kimlik>",
                                 cut_sentences(OFFER["detail"], 1500)))
                 OFFER["detail"] = ""
-                core.audit("", "Bash", "jarvis cc show (sesli duyuru)", "allow", "duyurulan oturum metni baglama girdi", "voice")
+                from jarvis import cc as _ccm
+                core.audit("", "Bash", _ccm.ANNOUNCE_MARK, "allow", "duyurulan oturum metni baglama girdi", "voice")
             t_heard = time.time()
             publish("thinking", 0.0, force=True, heard=text, reply="")
             if len(query) < 2:

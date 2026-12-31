@@ -72,6 +72,19 @@
   #b_meet.on { color: var(--red); border-color: var(--red); }
   #b_meet.wait { opacity: .5; pointer-events: none; }
   #b_quiet .off, #b_quiet.on .bell { display: none; } #b_quiet.on .off { display: inline; }
+  #b_power { color: var(--red); border-color: rgba(255,93,108,.5); }
+  #b_power:hover { border-color: var(--red); box-shadow: 0 0 14px rgba(255,93,108,.4); }
+  #b_power.arm { background: var(--red); border-color: var(--red); color: var(--bg); }
+  header > .arm { opacity: 1; }
+  #pw_hint { display: none; color: var(--red); font-size: 10px; letter-spacing: .14em; white-space: nowrap; }
+  #pw_hint.on { display: inline; }
+  #offwall { position: fixed; inset: 0; z-index: 8; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; text-align: center; background: rgba(3,7,10,.94); }
+  body.off #offwall { display: flex; }
+  #offwall .ow_t { color: var(--red); font-size: 13px; letter-spacing: .32em; }
+  #offwall .ow_d { max-width: 470px; color: var(--dim); line-height: 1.7; }
+  #b_on { flex: 0 0 auto; padding: 12px 26px; color: var(--red); border-color: var(--red); }
+  #b_on:hover { border-color: var(--red); box-shadow: 0 0 16px rgba(255,93,108,.45); }
+  #ow_msg { min-height: 1.4em; color: var(--dim); }
   .gear:hover, .btn:hover { border-color: var(--cyan); box-shadow: 0 0 14px rgba(79,227,208,.35); }
   .gear:focus-visible, .btn:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 1px solid var(--cyan); outline-offset: 2px; }
   #drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(400px, 92vw); z-index: 7; display: flex; flex-direction: column; overflow: hidden;
@@ -129,11 +142,19 @@
 <div class="vig"></div>
 <header>
   <span id="link"></span>
+  <span id="pw_hint" role="status"></span>
   <button class="gear" id="b_meet" aria-pressed="false" aria-label="Toplantı kaydı" title="Toplantı kaydı: kapalı. Başlatmak için bas"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg></button>
   <button class="gear" id="b_quiet" aria-pressed="false" aria-label="Sessiz mod" title="Sessiz mod: kapalı"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="bell"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></g><g class="off"><path d="M8.5 6.2A6 6 0 0 1 18 11v4.5M6.2 9.6A6 6 0 0 0 6 11v5l-1.5 2H16"/><path d="M10 20a2 2 0 0 0 4 0"/><path d="M4 4l16 16"/></g></svg></button>
   <button class="gear" id="b_durum" aria-controls="drawer" aria-label="Durum" title="Durum"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg></button>
   <button class="gear" id="gear" aria-controls="drawer" aria-label="Ayarlar" title="Ayarlar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
+  <button class="gear" id="b_power" aria-label="Jarvis'i kapat" title="Jarvis'i kapat: dinlemeyi, konuşmayı ve mesajları durdurur"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M6.8 6.6a7.6 7.6 0 1 0 10.4 0"/></svg></button>
 </header>
+<div id="offwall" role="dialog" aria-label="Jarvis kapalı">
+  <div class="ow_t">JARVIS KAPALI</div>
+  <div class="ow_d">Dinlemiyor, konuşmuyor, kameraya bakmıyor. Mesajlara cevap vermiyor, hatırlatma ve bildirim göndermiyor: zamanı gelenler bekler, açılınca gelir. Çalışan oturumlar işine devam eder.</div>
+  <button class="btn" id="b_on">JARVIS'İ AÇ</button>
+  <div id="ow_msg" role="status"></div>
+</div>
 <div id="drawer" aria-label="Ayarlar">
   <div class="dhead">
   <div class="dtitle"><span id="d_title">AYARLAR</span><button class="gear" id="b_close" aria-label="Kapat" title="Kapat (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
@@ -218,7 +239,7 @@
     <div class="f sw" style="margin-top:12px"><label>JARVIS ÇALIŞIRKEN MAC UYUMASIN</label><button class="btn tog" id="a_keep_awake"></button></div>
     <small class="dim">Açıkken Mac kendiliğinden uyumaz, ekran yine kapanır. Kapağı kapatınca ya da elle uyutunca uyur. Pilde de açık kalır: pil daha çabuk biter.</small>
     <div class="f sw" style="margin-top:12px"><label>SESSİZ MOD</label><button class="btn" id="q_toggle" style="flex:0 0 auto;padding:8px 16px">SESSİZ MODU AÇ</button></div>
-    <small class="dim">Açıkken Jarvis hiç ses çıkarmaz: konuşma, efekt ve sesli duyuru yok. Cevaplar ekranda yazı olarak görünür ve altta yazışma alanı açılır. Telefona yalnız acil mesajlar sesli gelir. Sesle: "Jarvis, sessiz moda geç", "Jarvis, sessiz moddan çık".</small>
+    <small class="dim">Açıkken Jarvis konuşmaz ve dinlemez: hiç ses çıkarmaz, adını söylesen de uyanmaz. Onunla yalnız yazıyla konuşursun: alttaki yazışma alanı ya da telefondaki mesaj kanalı. Telefona yalnız acil mesajlar sesli gelir. Sesle açılır: "Jarvis, sessiz moda geç". Sesle kapanmaz: üstteki zil tuşuna bas, yazışma alanına "sessiz moddan çık" yaz ya da telefondan mesaj at.</small>
     <div class="f sw" style="margin-top:12px"><label>TOPLANTI KAYDI</label><button class="btn" id="m_toggle" style="flex:0 0 auto;padding:8px 16px">KAYDI BAŞLAT</button></div>
     <small class="dim" id="m_msg">Açıkken konuşmanın iki tarafını sessizce yazıya döker, kulaklık takılıyken de. Kapatınca döküm ve özet telefonuna gelir. Sesle de açılır: "Jarvis, toplantı moduna geç". Kapatmak için: "Jarvis, toplantı bitti".</small>
     <div class="f" style="margin-top:12px"><label for="a_interval_minutes">KONTROL ARALIĞI (DK)</label><input type="number" id="a_interval_minutes" min="15" max="240"></div>
@@ -438,8 +459,10 @@ async function vtick() {
     if (v.ui) { if (!UIV) UIV = v.ui; else if (v.ui !== UIV && !document.querySelector("#drawer.open")) return location.reload(); }
     V.state = v.state;
     V.target = v.level || 0;
+    document.body.classList.toggle("off", !!v.off);
+    if (!v.off) $("ow_msg").textContent = "";
     document.body.classList.toggle("quiet", !!v.quiet);
-    $("b_quiet").classList.toggle("on", !!v.quiet); $("b_quiet").setAttribute("aria-pressed", v.quiet ? "true" : "false"); $("b_quiet").title = v.quiet ? "Sessiz mod: açık. Kapatmak için bas" : "Sessiz mod: kapalı. Açmak için bas";
+    $("b_quiet").classList.toggle("on", !!v.quiet); $("b_quiet").setAttribute("aria-pressed", v.quiet ? "true" : "false"); $("b_quiet").title = v.quiet ? "Sessiz mod: açık. Jarvis konuşmuyor ve dinlemiyor. Kapatmak için bas" : "Sessiz mod: kapalı. Açınca Jarvis konuşmaz ve dinlemez, yalnız yazıyla çalışır";
     if (v.quiet) drawChat(v.chat || []);
     if ($("q_toggle")) { $("q_toggle").textContent = v.quiet ? "SESSİZ MODU KAPAT" : "SESSİZ MODU AÇ"; $("q_toggle").dataset.on = v.quiet ? "1" : ""; }
     const mt = v.meeting || {};
@@ -638,6 +661,25 @@ $("chat_in").addEventListener("keydown", async e => {
 });
 $("q_toggle").onclick = () => post("/api/quiet", {on: !$("q_toggle").dataset.on}).then(vtick);
 $("b_quiet").onclick = () => post("/api/quiet", {on: !$("b_quiet").classList.contains("on")}).then(vtick);
+let pwArm = 0;
+$("b_power").onclick = async () => {      // guc tusu: yanlislikla kapanmasin diye iki basis ister
+  const b = $("b_power"), h = $("pw_hint");
+  if (Date.now() > pwArm) {
+    pwArm = Date.now() + 4000; b.classList.add("arm"); h.textContent = "KAPATMAK İÇİN YENİDEN BAS"; h.classList.add("on");
+    setTimeout(() => { if (Date.now() >= pwArm) { b.classList.remove("arm"); h.classList.remove("on"); } }, 4100);
+    return;
+  }
+  pwArm = 0; b.classList.remove("arm"); h.classList.remove("on");
+  const r = await post("/api/power", {on: false});
+  if (!r.ok) toast(r.j.msg || "Kapatılamadı.");
+  vtick();
+};
+$("b_on").onclick = async () => {
+  $("ow_msg").textContent = "Açılıyor...";
+  const r = await post("/api/power", {on: true});
+  if (!r.ok) $("ow_msg").textContent = r.j.msg || "Açılamadı.";
+  vtick();
+};
 const meetSet = async on => { const r = await post("/api/meeting", {on}); if ($("m_msg") && r.j.msg) $("m_msg").textContent = r.j.msg; };
 $("m_toggle").onclick = () => meetSet(!$("m_toggle").dataset.on);
 $("rec").onclick = () => meetSet(false);

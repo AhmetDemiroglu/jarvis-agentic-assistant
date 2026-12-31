@@ -161,6 +161,13 @@ def keep_awake():
     return True
 
 
+def release_awake():
+    """Jarvis kapatildiginda uyku engeli de kalkar: Mac yeniden kendiliginden uyuyabilir."""
+    p, _keeper["proc"] = _keeper["proc"], None
+    if p and p.poll() is None:
+        p.terminate()
+
+
 def awake_held():
     """Uyku engeli gercekten tutuluyor mu? (saglik kontrolu)"""
     try:

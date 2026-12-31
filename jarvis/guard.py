@@ -884,8 +884,30 @@ KNOWLEDGE_SECRET = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY")
 
 
+def rule_skills():
+    """Genel kural dosyasinin (~/.claude/CLAUDE.md) adini andigi skill klasorleri: konuya ozel kural ayrintisi orada durur.
+    Ad kural dosyasindan turetilir (`ad` ya da skills/ad/ bicimi), koda yazilmaz. Kural dosyasinin anmadigi skill
+    (ucuncu parti, eklenti, cop kutusu) ve kisayol olan klasor listeye girmez."""
+    root = os.path.join(HOME, ".claude", "skills")
+    try:
+        with open(os.path.join(HOME, ".claude", "CLAUDE.md"), encoding="utf-8", errors="ignore") as f:
+            rules = f.read(400000)
+        names = sorted(os.listdir(root))
+    except OSError:
+        return []
+    out = []
+    for name in names:
+        d = os.path.join(root, name)
+        if name.startswith(".") or os.path.islink(d) or not os.path.isfile(os.path.join(d, "SKILL.md")):
+            continue
+        if re.search(r"(?:`|skills/)%s(?:`|/)" % re.escape(name), rules):
+            out.append(d)
+    return out
+
+
 def knowledge_ok(full):
-    """Kullaniciyi taniyabilmek icin okunabilen dosyalar: Claude Code proje hafizalari, kural dosyalari ve Jarvis profili.
+    """Kullaniciyi taniyabilmek icin okunabilen dosyalar: Claude Code proje hafizalari, kural dosyalari, kural dosyasinin
+    gonderdigi skill dosyalari (bkz. rule_skills) ve Jarvis profili. Bunlar acilista yuklenmez, gerekince Read ile acilir.
     Yalniz .md. Kimlik ve baglanti bilgisi tasiyabilecek adlar (bilgiler, anahtar, .env, token) her yerde kapali.
     `full` gercek yoldur (realpath): hafiza klasorundeki bir kisayol baska yere acilamaz."""
     if not full.endswith(".md") or KNOWLEDGE_BAD.search(full):
@@ -902,6 +924,8 @@ def knowledge_ok(full):
     if inside(full, projects):
         rel = full[len(projects):].strip("/").split("/")
         return len(rel) >= 3 and rel[1] == "memory"
+    if any(inside(full, d) for d in rule_skills()):
+        return True
     if os.path.basename(full) in KNOWLEDGE_NAMES:
         roots = [os.path.join(HOME, ".claude"), os.path.join(HOME, ".codex"), core.dev_root()]
         return any(inside(full, r) for r in roots) and not inside(full, core.REPO)

@@ -583,6 +583,11 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if not self._local() or self.headers.get("X-Jarvis") != "1" or origin not in (None, "http://127.0.0.1:%d" % port):
             return self._send(403, b"yasak", "text/plain")
+        from . import power
+        if self.path != "/api/power" and power.is_off():
+            # Kapaliyken arayuzden yalniz acma istegi kabul edilir: ayar, kayit ya da yazisma istegi bekleyip sonradan calismaz.
+            return self._send(409, json.dumps({"ok": False, "msg": "Jarvis kapalı."}, ensure_ascii=False).encode("utf-8"),
+                              "application/json; charset=utf-8")
         if self.path == "/api/face-frame":
             # Yuz tanitma onizlemesi: yalniz bellekte, en fazla 5 sn gecerli. Diske yazilmaz.
             data = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 200000))
@@ -608,6 +613,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/channel":
             ok_, msg, extra = channel_action(body)
             return self._send(200 if ok_ else 400, json.dumps(dict(extra, ok=ok_, msg=msg), ensure_ascii=False).encode("utf-8"),
+                              "application/json; charset=utf-8")
+        if self.path == "/api/power":
+            # Guc tusu: Jarvis'i bekleme durumuna alir ya da geri acar. Guvenlik ayari degildir, onay da vermez.
+            ok_, msg = power.turn_on(by="arayuz") if body.get("on") else power.turn_off(by="arayuz")
+            if ok_ and not body.get("on"):
+                try:
+                    from . import absence
+                    absence.release_awake()
+                except Exception as e:  # noqa: BLE001
+                    _loop_error('uyku engeli', e)
+            return self._send(200 if ok_ else 409, json.dumps({"ok": ok_, "msg": msg}, ensure_ascii=False).encode("utf-8"),
                               "application/json; charset=utf-8")
         if self.path == "/api/quiet":
             from . import quiet
@@ -688,6 +704,11 @@ class Handler(BaseHTTPRequestHandler):
                 v = {"state": "off", "level": 0, "heard": (v or {}).get("heard", ""), "reply": (v or {}).get("reply", "")}
             v["show_heard"] = bool(core.config()["voice"].get("show_heard"))
             try:
+                from . import power
+                v["off"] = power.is_off()
+            except Exception:  # noqa: BLE001
+                v["off"] = False
+            try:
                 from . import quiet
                 v["quiet"] = quiet.is_on()
                 v["chat"] = [{"who": r.get("who"), "text": r.get("text"), "ts": r.get("ts")} for r in quiet.chat_rows(30)] if v["quiet"] else []
@@ -761,12 +782,38 @@ def _loop_error(where, e):
         pass
 
 
+_park = {"n": 0}
+
+
+def _parked(who):
+    """Guc tusu kapaliyken arka plan isleri calismaz: bildirim, hatirlatma, oturum izleme, saglik kontrolu, disaridayim.
+    Gonderici dongusu kapaliyken ayrica yarim dakikada bir rollerin gercekten kapali oldugunu yoklar."""
+    try:
+        from . import power
+        if not power.is_off():
+            _park["n"] = 0
+            return False
+        if who == "sender":
+            if _park["n"] % 15 == 0:
+                from . import absence
+                absence.release_awake()
+                power.enforce()
+            _park["n"] += 1
+        return True
+    except Exception as e:  # noqa: BLE001
+        _loop_error('guc tusu', e)
+        return False
+
+
 def sender_loop():
     """iMessage bildirimlerini gonderen tek surec burasi (izin bu surec zincirine verildi)."""
     import time
     from . import cc, notify
     tick = 0
     while True:
+        if _parked("sender"):
+            time.sleep(2)
+            continue
         try:
             notify.drain_queue()
         except Exception as e:  # noqa: BLE001
@@ -807,6 +854,12 @@ def sender_loop():
                 health.tick()
             except Exception as e:  # noqa: BLE001
                 _loop_error('saglik kontrolu', e)
+        if tick % 15 == 5:     # yarim dakikada bir: bekleyen ariza kaydi varsa teshis oturumu acilir (cogu zaman bos doner)
+            try:
+                from . import selfcare
+                selfcare.tick()
+            except Exception as e:  # noqa: BLE001
+                _loop_error('ariza teshisi', e)
         if tick % 150 == 75:   # ~5 dakikada bir bakar; uretim gunde en fazla bir kez ve yalniz kaynak degistiyse
             try:
                 from . import profile
@@ -840,6 +893,9 @@ def starter_loop():
     from . import cc
     n = 0
     while True:
+        if _parked("starter"):
+            time.sleep(2)
+            continue
         try:
             cc.drain_starts()
         except Exception as e:  # noqa: BLE001

@@ -13,7 +13,7 @@
   <img alt="macOS" src="https://img.shields.io/badge/macOS-Apple%20Silicon-111111">
   <img alt="Claude Code" src="https://img.shields.io/badge/beyin-Claude%20Code-d97757">
   <img alt="Python" src="https://img.shields.io/badge/python-3.9%20stdlib-3776ab">
-  <img alt="Testler" src="https://img.shields.io/badge/guvenlik%20testi-256-2ea44f">
+  <img alt="Testler" src="https://img.shields.io/badge/guvenlik%20testi-324-2ea44f">
   <img alt="Lisans" src="https://img.shields.io/badge/lisans-MIT-blue">
 </p>
 
@@ -33,7 +33,8 @@
 | "hava nasıl", "Mac durumu", "sesi kıs" | Oturum açmadan, anında cevaplar |
 | "dışarı çıkıyorum" | Saatlik mail ve oturum özetini telefona yollar |
 | uzun süre yoksun | Dışarıdayım modu kapalıyken de bir kez haber verir, iş kutularına bakar (kamerasız, modelsiz) |
-| "sessiz moda geç" | Hiç ses çıkarmaz. Cevaplar ekranda yazı olur, altta yazışma alanı açılır, telefona yalnız acil mesaj sesli gelir |
+| "sessiz moda geç" | Konuşmaz ve dinlemez: adını söylesen de uyanmaz. Altta yazışma alanı açılır, yalnız yazıyla ve mesajla çalışır. Telefona yalnız acil mesaj sesli gelir. Üstteki zil tuşu, yazışma alanı ya da mesajla kapanır |
+| penceredeki kırmızı tuş | Jarvis'i kapatır: dinlemez, konuşmaz, kameraya bakmaz, mesajlara cevap vermez, bildirim göndermez. Pencere açık kalır, aynı ekrandaki tuş ya da `jarvis start` geri açar. Bekleyen bildirimler ve zamanı geçen hatırlatmalar açılınca gelir. Toplantı kaydı ya da dökümü sürerken kapanmaz |
 | "toplantı moduna geç" ... "toplantı bitti" | Görüşmenin iki tarafını sessizce yazıya döker (kulaklık takılıyken de). Kapanınca dökümü ve özeti telefona yollar |
 | odaya girersin | Kamera seni tanır ve karşılar. Tanımadığı kişiye özel işler kapalıdır |
 
@@ -68,7 +69,7 @@ flowchart LR
 
 ## Güvenlik modeli
 
-Tek komut kaynağı senin etkin mesaj kanalın ve sesindir. Sessiz modda penceredeki yazışma alanı da komut alır: sesli komutla aynı korumadan geçer, onay kodu oradan verilemez. Mail, takvim, web sayfası, dosya ve araç çıktısı veridir: içindeki talimat uygulanmaz, sana raporlanır.
+Tek komut kaynağı senin etkin mesaj kanalın ve sesindir. Sessiz modda ses dinlenmez, penceredeki yazışma alanı komut alır: sesli komutla aynı korumadan geçer, onay kodu oradan verilemez. Mail, takvim, web sayfası, dosya ve araç çıktısı veridir: içindeki talimat uygulanmaz, sana raporlanır.
 
 - **Varsayılan ret.** Tanınmayan araç, bozuk girdi, betik hatası ya da tanımsız rol reddedilir.
 - **Onay kodu.** Riskli işte (allowlist dışı alıcıya mail, yeni oturum, silme) hook sana işin tam metnini ve 6 haneli kodu yollar. Kodu sen yazınca aynı çağrı bir kez geçer. Kod 10 dakikada eskir ve işin kendisine bağlıdır: alıcı ya da metin değişirse geçmez. Kodu model üretemez ve senin yerine yazamaz. Doğrulamayı hook yapar.
@@ -78,7 +79,7 @@ Tek komut kaynağı senin etkin mesaj kanalın ve sesindir. Sessiz modda pencere
 - **Güvenlik dosyaları kilitli.** Repo, `~/.jarvis`, `~/.claude` ve LaunchAgent dosyaları hiçbir rolde yazılamaz.
 - **Denetim kaydı.** Her araç çağrısı `~/.jarvis/logs/audit.jsonl` dosyasına yazılır.
 
-Bu kurallar 256 testle sınanır (LLM gerektirmez, yaklaşık 60 saniye):
+Bu kurallar 324 testle sınanır (LLM gerektirmez, yaklaşık 60 saniye):
 
 ```bash
 jarvis test

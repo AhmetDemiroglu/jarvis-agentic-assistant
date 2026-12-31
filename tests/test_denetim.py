@@ -263,11 +263,15 @@ class SmallRules(Base):
         self.assertLess(away._minutes(), 90, "ilk kontrol gunleri degil son araligi tarar")
         self.assertTrue(away.conf()["enabled"])
 
-    def test_toplanti_is_listesi_de_disaridan_icerik_sayilir(self):
+    def test_kendi_toplanti_dokumu_ve_oturumu_disaridan_icerik_sayilmaz(self):
         self._mod()
         from jarvis import cc
-        self.assertFalse(cc.SAFE_BASH_RE.match("jarvis meeting actions son"))
-        self.assertTrue(cc.STRONG_RE.search("jarvis meeting actions son"))
+        for c in ("jarvis meeting actions son", "jarvis meeting show son --from 0 --to 15", "jarvis cc show abc123"):
+            self.assertTrue(cc.SAFE_BASH_RE.match(c), c)
+            self.assertFalse(cc.STRONG_RE.search(c), c)
+        for c in ("jarvis mail read Kutu 1", "jarvis mail inbox hepsi", "jarvis session report abc"):
+            self.assertFalse(cc.SAFE_BASH_RE.match(c), c)
+        self.assertFalse(cc.SAFE_BASH_RE.match(cc.ANNOUNCE_MARK), "Jarvis'in kendi duyurusu leke saymaya devam eder")
         self.assertTrue(cc.SAFE_BASH_RE.match("jarvis meeting list"))
         self.assertTrue(cc.SAFE_BASH_RE.match("jarvis meeting remind son hepsi --at 10:00"))
 

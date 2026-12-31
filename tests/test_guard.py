@@ -809,7 +809,7 @@ class ClaudeCode(Base):
         self.assertIn("README basligini soyle", self.outbox())
 
     def test_arada_disaridan_icerik_okunduysa_kod_sorulur(self):
-        for cmd in ({"tool": "Bash", "inp": {"command": "jarvis cc show abc123"}},
+        for cmd in ({"tool": "Bash", "inp": {"command": "jarvis mail list"}},
                     {"tool": "Agent", "inp": {"subagent_type": "mail-reader"}},
                     {"tool": CAL + "list_events", "inp": {}}):
             self._draft("auto", approval="smart")
@@ -819,6 +819,84 @@ class ClaudeCode(Base):
             self.allow(cmd["tool"], cmd["inp"])
             d, why = self.call("Bash", {"command": "jarvis cc start abc123"})
             self.assertEqual(d, "deny", "%s sonrasi kod istenmeli" % cmd["tool"])
+
+    def _tg(self, owner="100200300", access=None):
+        self.tgdir = os.path.join(self.home, "telegram")
+        self.write("security/self.json", {"chat_ids": [SELF_CHAT], "telegram_owner": owner})
+        acc = {"dmPolicy": "allowlist", "allowFrom": [owner], "groups": {}, "pending": {}} if access is None else access
+        os.makedirs(os.path.join(self.tgdir, "inbox"), exist_ok=True)
+        with open(os.path.join(self.tgdir, "access.json"), "w") as f:
+            json.dump(acc, f)
+        return os.path.join(self.tgdir, "inbox", "ek.jpg")
+
+    def test_kendi_eki_dokumu_ve_oturumu_kod_istetmez(self):
+        ek = self._tg()
+        for cmd in ({"tool": "Read", "inp": {"file_path": ek}},
+                    {"tool": "Bash", "inp": {"command": "jarvis meeting show son"}},
+                    {"tool": "Bash", "inp": {"command": "jarvis cc show abc123"}}):
+            self._draft("auto", approval="smart")
+            open(self.inbox, "w").close()
+            self.say("su isi yap")
+            time.sleep(1.1)
+            self.allow(cmd["tool"], cmd["inp"])
+            self.allow("Bash", {"command": "jarvis cc start abc123"})
+
+    def _own(self, path):
+        code = "import sys; from jarvis import cc; print(cc._own_attachment(sys.argv[1]))"
+        res = subprocess.run(["/usr/bin/python3", "-c", code, path], capture_output=True, text=True, env=self.env(),
+                             cwd=os.path.dirname(os.path.dirname(HOOK)), timeout=30)
+        return res.stdout.strip() == "True"
+
+    def test_ek_muafiyeti_yalniz_sahibine_kilitli_telegram_kutusunda(self):
+        ek = self._tg()
+        self.assertTrue(self._own(ek))
+        self.assertFalse(self._own("inbox/ek.jpg"), "goreli yol")
+        self.assertFalse(self._own(os.path.join(self.tgdir, "inbox", "..", "access.json")), "ust klasore cikan yol")
+        self.assertFalse(self._own(os.path.join(self.home, "reports", "r.md")), "rapor muaf degil")
+        self.assertFalse(self._own(os.path.join(os.path.expanduser("~"), "Library", "Messages", "Attachments", "a.jpg")))
+        for bad in ({"dmPolicy": "pairing", "allowFrom": ["100200300"], "groups": {}},
+                    {"dmPolicy": "allowlist", "allowFrom": ["100200300", "baska"], "groups": {}},
+                    {"dmPolicy": "allowlist", "allowFrom": ["100200300"], "groups": {"-100": {}}},
+                    "bozuk"):
+            self._tg(access=bad)
+            self.assertFalse(self._own(ek), str(bad))
+        self._tg()
+        os.unlink(os.path.join(self.tgdir, "access.json"))
+        self.assertFalse(self._own(ek), "erisim dosyasi yoksa ek yabanci sayilir")
+
+    def test_kilitli_olmayan_kutudan_gelen_ek_kod_istetir(self):
+        ek = self._tg(access={"dmPolicy": "pairing", "allowFrom": ["100200300"], "groups": {}})
+        self._draft("auto", approval="smart")
+        self.say("su isi yap")
+        time.sleep(1.1)
+        self.allow("Read", {"file_path": ek})
+        d, why = self.call("Bash", {"command": "jarvis cc start abc123"})
+        self.assertEqual(d, "deny", "kilitli olmayan kutudan gelen ek kod gerektirmeli")
+
+    def test_jarvisin_kendi_oturum_duyurusu_o_turda_kod_istetir(self):
+        self._draft("auto", approval="smart")
+        self.write("state/presence.json", {"who": "owner", "ts": time.time()})
+        self.write("state/voice-turn.json", {"ts": time.time()})
+        self.allow("Bash", {"command": "jarvis cc show abc123"}, role="voice")
+        self.allow("Bash", {"command": "jarvis cc start abc123"}, role="voice")
+        self._draft("auto", approval="smart")
+        code = "from jarvis import cc, core; core.audit('', 'Bash', cc.ANNOUNCE_MARK, 'allow', '', 'voice')"
+        subprocess.run(["/usr/bin/python3", "-c", code], env=self.env(), cwd=os.path.dirname(os.path.dirname(HOOK)), timeout=30, check=True)
+        d, why = self.call("Bash", {"command": "jarvis cc start abc123"}, role="voice")
+        self.assertEqual(d, "deny", "duyurulan oturum metni baglamdayken kod istenmeli")
+
+    def test_onay_cevabi_kodun_yazilacagi_yeri_ve_kanali_soyler(self):
+        self._draft("auto", approval="smart")
+        d, why = self.call("Bash", {"command": "jarvis cc start abc123"}, role="voice")
+        self.assertEqual(d, "deny")
+        self.assertIn("iMessage sohbetine", why)
+        self.assertIn("yazisma alanindan", why)
+        cfg = json.load(open(os.path.join(self.home, "config.json")))
+        cfg["channel"] = {"active": "telegram"}
+        self.write("config.json", cfg)
+        d, why = self.call("Bash", {"command": "jarvis cc start abc123"}, role="voice")
+        self.assertIn("Telegram sohbetinde", why)
+        self.assertNotIn("iMessage", why)
 
     def test_onceki_turda_okunan_mail_surec_boyunca_kod_gerektirir(self):
         self._draft("auto", approval="smart")
@@ -1264,6 +1342,106 @@ class Knowledge(Base):
     def test_unattended_and_worker_roles_closed(self):
         self.deny("Read", {"file_path": os.path.join(self.mem, "not.md")}, role="brief")
         self.deny("Read", {"file_path": os.path.join(self.mem, "not.md")}, role="worker")
+
+    # --- genel kural dosyasinin gonderdigi skill dosyalari: acilista yuklenmez, gerekince okunur
+
+    def rules(self, text):
+        self.put(os.path.join(self.fakehome, ".claude", "CLAUDE.md"), text)
+
+    def skill(self, name, rel="SKILL.md", text="Tablo sayfasi kaymaz."):
+        path = os.path.join(self.fakehome, ".claude", "skills", name, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.put(path, text)
+        return path
+
+    def test_rule_skills_readable_on_demand(self):
+        self.rules("Genel kurallar\n| `tablo-kurali` | tablo sayfasi |\nYazim: ~/.claude/skills/yazim/SKILL.md\n")
+        tablo, yazim = self.skill("tablo-kurali"), self.skill("yazim")
+        ek = self.skill("yazim", "references/ek.md", "Baglac kurallari.")
+        for role in ("dispatcher", "voice"):
+            self.allow("Read", {"file_path": tablo}, role=role)      # tabloda `ad` olarak aniliyor
+            self.allow("Read", {"file_path": yazim}, role=role)      # yol olarak aniliyor
+            self.allow("Read", {"file_path": ek}, role=role)         # anilan skill'in ek dosyasi
+
+    def test_unreferenced_skills_stay_closed(self):
+        self.rules("Genel kurallar\n| `tablo-kurali` | tablo sayfasi |\n")
+        self.skill("tablo-kurali")
+        self.deny("Read", {"file_path": self.skill("ucuncu-parti")})                               # kural dosyasi anmiyor
+        self.deny("Read", {"file_path": self.skill("tablo")})                                      # ad on eki yetmez
+        self.deny("Read", {"file_path": self.skill(".trash", "tablo-kurali/SKILL.md")})            # cop kutusu
+        self.deny("Read", {"file_path": self.skill("tablo-kurali", "erisim.md", "password: Abc12345\n")})   # icerikte parola
+        self.deny("Read", {"file_path": self.skill("tablo-kurali", "ziraat-credentials.md", "bos")})          # adinda kimlik
+        self.deny("Read", {"file_path": self.skill("tablo-kurali", "veri.json", "{}")})            # yalniz .md
+        for role in ("brief", "worker"):
+            self.deny("Read", {"file_path": os.path.join(self.fakehome, ".claude", "skills", "tablo-kurali", "SKILL.md")}, role=role)
+
+    def test_rule_skill_symlinks_cannot_escape(self):
+        self.rules("Genel kurallar\n| `tablo-kurali` | tablo |\n| `baglanti` | kisayol klasor |\n")
+        self.skill("tablo-kurali")
+        secret = os.path.join(self.fakehome, "gizli.md")
+        self.put(secret, "ozel")
+        link = os.path.join(self.fakehome, ".claude", "skills", "tablo-kurali", "kisayol.md")
+        os.symlink(secret, link)
+        self.deny("Read", {"file_path": link})                                                     # dosya kisayolu disari cikamaz
+        disari = os.path.join(self.fakehome, "disari")
+        os.makedirs(disari)
+        self.put(os.path.join(disari, "SKILL.md"), "ozel")
+        os.symlink(disari, os.path.join(self.fakehome, ".claude", "skills", "baglanti"))
+        self.deny("Read", {"file_path": os.path.join(self.fakehome, ".claude", "skills", "baglanti", "SKILL.md")})   # klasor kisayolu acilmaz
+
+    def test_no_skills_folder_changes_nothing(self):
+        self.rules("Genel kurallar\n| `tablo-kurali` | tablo |\n")
+        self.allow("Read", {"file_path": os.path.join(self.fakehome, ".claude", "CLAUDE.md")})
+        self.allow("Read", {"file_path": os.path.join(self.mem, "not.md")})
+
+    def profile_out(self, expr):
+        code = "import sys; sys.path.insert(0, %r); from jarvis import profile; print(%s)" % (REPO, expr)
+        res = subprocess.run(["/usr/bin/python3", "-c", code], capture_output=True, text=True, env=self.env(), timeout=30)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return res.stdout
+
+    def test_map_names_rule_skills_in_one_line(self):
+        once = self.profile_out("profile.map_text()")
+        self.assertNotIn("skills", once)                                 # skill yokken harita eskisiyle ayni
+        self.rules("Genel kurallar\n| `tablo-kurali` | tablo |\n| `sifreli` | parola tasiyor |\n")
+        self.skill("tablo-kurali")
+        self.skill("ucuncu-parti", text="Ucuncu parti metni.")
+        self.skill("sifreli", text="password: Abc12345\n")
+        sonra = self.profile_out("profile.map_text()")
+        rows = [l for l in sonra.splitlines() if "skills" in l]
+        self.assertEqual(len(rows), 1, sonra)                            # acilis yuku: tek satir
+        self.assertIn("tablo-kurali", rows[0])
+        self.assertNotIn("ucuncu-parti", sonra)
+        self.assertNotIn("sifreli", sonra)                               # okunamayan dosya haritaya girmez
+        self.assertEqual([l for l in sonra.splitlines() if l not in rows], once.splitlines())
+        self.assertNotIn("Tablo sayfasi kaymaz.", self.profile_out("profile.for_prompt()"))   # icerik acilista yuklenmez
+
+    def test_profile_source_includes_rule_skills(self):
+        self.rules("Genel kurallar\n| `tablo-kurali` | tablo |\n")
+        path = self.skill("tablo-kurali")
+        self.skill("ucuncu-parti", text="Ucuncu parti metni.")
+        istem = self.profile_out("profile.build_prompt()")
+        self.assertIn("Tablo sayfasi kaymaz.", istem)                    # tasinan ayrinti profil kaynaginda kalir
+        self.assertNotIn("Ucuncu parti metni.", istem)
+        fp, iz = self.profile_out("profile.fingerprint(True)"), self.profile_out("profile.skills_fingerprint()")
+        self.assertEqual(self.profile_out(self.URETILDI % "'fp_skills': profile.skills_fingerprint(), ").strip(), "False")   # kaynak ayni
+        self.put(path, "Tablo sayfasi kaymaz. Sayfalama altta sabit.")
+        self.assertEqual(self.profile_out("profile.due()").strip(), "True")      # skill degisirse profil yenilenir
+        self.assertNotEqual(iz, self.profile_out("profile.skills_fingerprint()"))
+        # Eski iz formulu ayni kalir: eski kodu bellekte tutan surec bu izi hesaplar, fark gorurse her gun yeniden uretirdi.
+        self.assertEqual(fp, self.profile_out("profile.fingerprint(True)"))
+
+    # 25 saat once uretilmis profil ve o anki izler. %s: duruma eklenecek alanlar.
+    URETILDI = ("(profile.core.write_json(profile.core.p('state', 'profile.json'), {'built': profile.core.now() - 90000, 'tried': 0, %s"
+                "'fp': profile.fingerprint(), 'fp_core': profile.fingerprint(True)}), open(profile.path(), 'w').write('x' * 400), "
+                "profile.due())[-1]")
+
+    def test_profile_state_from_before_rule_skills(self):
+        self.assertEqual(self.profile_out("profile.skills_fingerprint()").strip(), "")
+        self.assertEqual(self.profile_out(self.URETILDI % "").strip(), "False")  # skill kullanmayan kurulum: bos yere uretim yok
+        self.rules("Genel kurallar\n| `tablo-kurali` | tablo |\n")
+        self.skill("tablo-kurali")
+        self.assertEqual(self.profile_out("profile.due()").strip(), "True")      # profil skill'siz yazilmisti: bir kez yenilenir
 
     def test_profile_command(self):
         self.allow("Bash", {"command": "jarvis profile show"})
